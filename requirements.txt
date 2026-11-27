@@ -1,0 +1,9 @@
+PySide6-Essentials>=6.6
+pymupdf
+yt-dlp
+pdf2docx
+winrt-runtime
+winrt-Windows.Media.Control
+winrt-Windows.Foundation
+winrt-Windows.Foundation.Collections
+winrt-Windows.Storage.Streams

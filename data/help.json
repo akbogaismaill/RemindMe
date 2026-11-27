@@ -1,0 +1,294 @@
+{
+  "intro": "RemindMe remembers what you were studying and where you stopped, so you can pick up again without thinking.",
+  "sections": [
+    [
+      "Getting started",
+      [
+        [
+          "Add a course",
+          "Open a library page (All courses, YouTube playlists, Folders or Books) and click the big + card at the start of the list. Ctrl+N does the same."
+        ],
+        [
+          "Three kinds of course",
+          "YouTube playlist: paste the playlist link. Course folder: choose a folder with videos and PDFs. Book / other: a book you track by hand, with no file."
+        ],
+        [
+          "Courses folder",
+          "Put each course in its own subfolder inside the courses folder (Settings, Tracking). New folders and files are picked up every 5 minutes."
+        ]
+      ]
+    ],
+    [
+      "YouTube playlists",
+      [
+        [
+          "Video list",
+          "When you add a playlist its video titles and durations are saved. Click the card to see the list with the total and remaining time."
+        ],
+        [
+          "Sorting",
+          "Sort the list by playlist order, name or length; the ⇅ button reverses the order. Copy list copies the titles with their durations."
+        ],
+        [
+          "Automatic done",
+          "Start the playlist from RemindMe (Continue or a video in the list). When Firefox moves on to the next video, the previous one is marked done. Videos you skip are not marked."
+        ]
+      ]
+    ],
+    [
+      "Books",
+      [
+        [
+          "No file is uploaded",
+          "Book / other does not upload a PDF or Word file. It is a tracking card: you enter the name, the unit (page, chapter, lesson, question…), the total and where you are now."
+        ],
+        [
+          "Progress",
+          "After studying, click Log progress and type the page you reached and a short note. RemindMe works out the percentage, what is left and how much to do each day before the exam."
+        ],
+        [
+          "Auto-tracking keywords",
+          "If the book's PDF is open in a browser, add its file name (e.g. serway.pdf) as a keyword. Time spent on it is then counted for the book; the page number is still entered by you."
+        ],
+        [
+          "Have the PDF?",
+          "Put it in a folder and add it as a Course folder instead. It then opens in the PDF editor and its progress is tracked by itself."
+        ]
+      ]
+    ],
+    [
+      "Pick up where you left off",
+      [
+        [
+          "Study now",
+          "The Study now page shows what you opened last and what comes next. Click Continue to open the video or file where you stopped."
+        ],
+        [
+          "Where did you stop?",
+          "When you stop, write a short note such as \"page 112, middle of chapter 4\". It is shown the next time you open the course."
+        ],
+        [
+          "Mark as done",
+          "Open a course and use the check button next to an item, or Done up to here to mark everything before it at once."
+        ]
+      ]
+    ],
+    [
+      "Managing courses",
+      [
+        [
+          "Sorting the library",
+          "Use Sort at the top of a library page: recently studied, name, date added, progress or nearest exam. The choice is remembered."
+        ],
+        [
+          "Rename and cover image",
+          "Right-click a card (or use ⋯ on the course page) to rename it, edit it, change its cover image or open its folder. YouTube playlists show the cover of their next video."
+        ],
+        [
+          "Delete courses",
+          "Right-click a card and choose Delete, or use Select and delete at the top right of a library page to remove several at once."
+        ],
+        [
+          "Missing folders",
+          "If a course folder was deleted or moved on disk, the library shows a warning with a button that removes those courses."
+        ]
+      ]
+    ],
+    [
+      "PDF editor",
+      [
+        [
+          "Reading and editing",
+          "PDFs from course folders open in the built-in editor. Switch between Reading and Editing at the top; highlight, underline, write notes, draw and add text."
+        ],
+        [
+          "Charts and diagrams",
+          "The Graphics tab adds charts, Gantt charts, tables, flowcharts and timelines from short code. Double-click a graphic to edit its code."
+        ],
+        [
+          "Page and document tools",
+          "Duplicate or delete pages, remove blank pages, print several pages per sheet, create a table of contents, make a study summary of your marks, add a signature and remove hidden data."
+        ]
+      ]
+    ],
+    [
+      "Exams and calendar",
+      [
+        [
+          "Next 30 days",
+          "The top of Calendar shows everything in the next 30 days as cards with the days left in the middle. The colour shows how close it is: red in the last 3 days, orange at a week, dark green at two weeks, blue at three weeks and dark indigo at a month."
+        ],
+        [
+          "Exam date and target",
+          "Open a course and set an exam date and a target. RemindMe calculates how much you need to study each day."
+        ],
+        [
+          "Academic calendar",
+          "In Calendar, drag in your university's academic calendar PDF or paste its text. Check the dates it finds before saving."
+        ],
+        [
+          "Reminders",
+          "Windows notifications arrive 7, 3 and 1 day before an exam. Turn them on in Settings, Tracking."
+        ]
+      ]
+    ],
+    [
+      "Tracking and history",
+      [
+        [
+          "Window tracking",
+          "The title of the active window is recorded every 3 seconds, so time spent on a course is counted automatically. Add keywords to a course to match its PDFs or websites."
+        ],
+        [
+          "History",
+          "History shows a chart of the apps you used most to least, and a timeline of what you looked at each day."
+        ],
+        [
+          "Hide an app",
+          "Click an app's bar in the chart to hide it from tracking or delete its records."
+        ],
+        [
+          "App tracking",
+          "Settings, App tracking lists every app used in the last 30 days, like Add or remove programs. Stop tracking an app to keep it out of History, the charts and study time; it moves to Not recorded, where Track again brings it back. Add program… excludes an app you have not used yet, and you can also add words found in window titles."
+        ]
+      ]
+    ],
+    [
+      "Mini windows",
+      [
+        [
+          "Study mini",
+          "Shows the course where you left off with its progress, the session timer and Continue, plus a chart of the apps you used most today. Click the chart to open History."
+        ],
+        [
+          "Music mini",
+          "Shows what is playing on the computer (Apple Music, Spotify, a YouTube tab…), up to 3 players, with previous, play / pause and next for each. Music apps come first. Players stay in the list even when paused; remove the 2nd and 3rd with their × button and the window gets smaller. The first player always stays."
+        ],
+        [
+          "Using the minis",
+          "Open them with the mini button at the top right or from the tray icon, and switch between the two with the button in their title bar. Both have a fixed size, stay on top and can be dragged anywhere; their position is remembered."
+        ]
+      ]
+    ],
+    [
+      "Notes and search",
+      [
+        [
+          "Notebook",
+          "Open the notebook with Ctrl+J or the Notes button. A note can be linked to a course."
+        ],
+        [
+          "Search",
+          "Press Ctrl+K to search courses, notes and watched videos."
+        ]
+      ]
+    ],
+    [
+      "Screen lock",
+      [
+        [
+          "Lock password",
+          "Set a lock password in Settings, Screen lock. Lock the screen with Ctrl+Alt+L or the Lock button at the top. You can try as many times as you like; there is no waiting after a wrong password."
+        ],
+        [
+          "Forgot the password?",
+          "Restart the computer; the lock is removed at startup."
+        ],
+        [
+          "Lock screen image",
+          "Choose your own image in Settings, or keep the default animation."
+        ]
+      ]
+    ],
+    [
+      "Reopen apps and tabs",
+      [
+        [
+          "Firefox tabs",
+          "While Firefox is open its tabs are saved every 15 seconds. If you shut down or restart without closing them, they are reopened with their windows at startup. If Firefox opens with a single empty tab, the last tabs are added back."
+        ],
+        [
+          "Apps to resume",
+          "In Settings, Apps to resume, add the apps you want back after a restart. Each opens where it left off: Chrome, Edge, Brave, Opera and Vivaldi restore their last tabs, VS Code its last folder. Apps that are already open are skipped."
+        ],
+        [
+          "What is not restored",
+          "Only apps on the list are reopened, and only after the computer starts. Where you were inside an app (a page, a document) is restored by the app itself; apps that do not remember it open fresh."
+        ]
+      ]
+    ],
+    [
+      "Language and appearance",
+      [
+        [
+          "Change language",
+          "Settings, Language switches between English and Turkish."
+        ],
+        [
+          "Theme",
+          "Settings, Appearance changes the theme and accent color. The Glass themes let the desktop show through the window."
+        ]
+      ]
+    ]
+  ],
+  "shortcuts": [
+    [
+      "Ctrl+N",
+      "Add a course"
+    ],
+    [
+      "Ctrl+K",
+      "Search"
+    ],
+    [
+      "Ctrl+J",
+      "Open / close the notebook"
+    ],
+    [
+      "Ctrl+Alt+L",
+      "Lock the screen"
+    ],
+    [
+      "Ctrl+F",
+      "PDF editor: search"
+    ],
+    [
+      "Ctrl+Z",
+      "PDF editor: undo"
+    ],
+    [
+      "Ctrl+S",
+      "PDF editor: save"
+    ],
+    [
+      "Ctrl+D",
+      "PDF editor: duplicate the selected object"
+    ],
+    [
+      "Ctrl+0",
+      "PDF editor: fit to width"
+    ]
+  ],
+  "about": [
+    [
+      "What is RemindMe?",
+      "A study companion for Windows. It remembers what you were studying and where you stopped, tracks your time and plans the days before your exams."
+    ],
+    [
+      "What it does",
+      "Follows YouTube playlists, course folders and books; marks videos and files done as you study; counts your study time from the active window; reminds you of exams; reopens your browser tabs and apps after a restart; and includes a PDF editor with charts, Gantt charts and study summaries."
+    ],
+    [
+      "Developer",
+      "RemindMe was designed and developed from scratch by {author}: idea, interface, tracking, PDF editor and every other part."
+    ],
+    [
+      "Your data stays on this computer",
+      "Courses, notes, history and settings are kept in a single file on this computer. Nothing is sent anywhere; only YouTube is contacted to read playlist titles."
+    ],
+    [
+      "Built with",
+      "Python, Qt (PySide6) and PyMuPDF."
+    ]
+  ]
+}
