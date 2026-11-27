@@ -2,10 +2,8 @@ import ctypes
 import ctypes.wintypes as wt
 import hashlib
 import hmac
-import os
 import secrets
 import threading
-import time
 
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32

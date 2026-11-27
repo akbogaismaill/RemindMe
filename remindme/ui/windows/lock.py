@@ -3,13 +3,12 @@ import sys
 import time
 
 from PySide6.QtCore import QDateTime, QLocale, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import (QBrush, QColor, QFont, QGuiApplication, QImage, QPainter, QPainterPath, QPen, QPixmap,
+from PySide6.QtGui import (QBrush, QColor, QFont, QGuiApplication, QImage, QPainter, QPen, QPixmap,
                            QRadialGradient)
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QLineEdit, QPushButton, QWidget
 
 from remindme import core
 from remindme.services import lock_screen
-from remindme.ui import theme
 from remindme.ui.i18n import locale_name, t
 
 INK = (29, 29, 31)
@@ -352,29 +351,15 @@ class LockSurface(QWidget):
         self.place()
 
     def submit(self):
-        now = time.time()
-        st = self.state
-        if not self.pw.text() or now < st["until"]:
+        if not self.pw.text():
             return
         if lock_screen.check(self.pw.text(), core.get_setting("lock_hash", "")):
             self.pw.setEnabled(False)
             QApplication.exit(0)
             return
-        st["fails"] += 1
         self.pw.clear()
         self.shake()
         self.msg.setText(t("Wrong password"))
-
-    def wait_tick(self):
-        left = math.ceil(self.state["until"] - time.time())
-        if left > 0:
-            self.msg.setText(t("Too many wrong attempts. Wait {n} s", n=left))
-            self.pw.setEnabled(False)
-            QTimer.singleShot(250, self.wait_tick)
-        else:
-            self.msg.setText("")
-            self.pw.setEnabled(True)
-            self.pw.setFocus()
 
     def shake(self):
         x0 = (self.width() - 270) // 2
@@ -425,7 +410,7 @@ def run_lock():
     core.init_db()
     if not core.lock_has():
         return 0
-    state = {"fails": 0, "until": 0.0, "done": False}
+    state = {"done": False}
     screens = QGuiApplication.screens()
     prim = QGuiApplication.primaryScreen()
     surfaces = [LockSurface(s, s is prim, state) for s in screens]

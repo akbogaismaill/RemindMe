@@ -2,8 +2,8 @@ import json
 import os
 from datetime import datetime
 
-from PySide6.QtCore import QEvent, QLocale, QSize, Qt, QTimer
-from PySide6.QtWidgets import (QButtonGroup, QPushButton, QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLayout, QLineEdit, QScrollArea,
+from PySide6.QtCore import QEvent, QLocale, Qt, QTimer
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLayout, QLineEdit, QScrollArea,
                                QVBoxLayout, QWidget)
 
 from remindme import core

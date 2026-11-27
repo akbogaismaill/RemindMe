@@ -1077,7 +1077,7 @@ def fx_info():
             "last": last, "history": hist}
 
 
-LOCK = {"locked": False, "proc": None, "fails": 0, "until": 0.0, "tries": 0}
+LOCK = {"locked": False, "proc": None}
 
 
 def lock_has():
@@ -1100,21 +1100,6 @@ def lock_now(accent=None):
     LOCK["locked"] = True
     lock_spawn()
     return {"locked": True}
-
-
-def lock_unlock(pw):
-    now = time.time()
-    LOCK["tries"] += 1
-    if now < LOCK["until"]:
-        return {"ok": False, "wait": int(LOCK["until"] - now) + 1}
-    if lock_screen.check(pw, get_setting("lock_hash", "")):
-        LOCK.update(locked=False, fails=0, until=0.0)
-        p = LOCK["proc"]
-        if p:
-            threading.Timer(4, lambda: p.poll() is None and p.terminate()).start()
-        return {"ok": True}
-    LOCK["fails"] += 1
-    return {"ok": False, "wait": 0}
 
 
 def lock_guard():
