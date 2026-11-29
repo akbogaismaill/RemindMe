@@ -119,30 +119,7 @@ A full guide is on the **Help** page, and **Teaching mode** walks you through ev
 | `Ctrl + J`       | Notes           |
 | `Ctrl + Alt + L` | Lock the screen |
 
-## Project structure
 
-```
-RemindMe/
-├── app.py                 Entry point (also opens the error log)
-├── RemindMe.spec          Packaging settings for the .exe (PyInstaller)
-├── requirements.txt       Required Python packages
-├── assets/                App icons and logo
-├── data/                  Help text, theme colours, calendar terms
-├── locales/               Turkish translations (tr.json)
-├── docs/screenshots/      Screenshots used in this README
-└── remindme/
-    ├── core.py            Database, tracking, syncing, reminders, backups
-    ├── i18n.py            Translation loader
-    ├── services/          Calendar import, browsers, Firefox session, screen lock, media
-    └── ui/
-        ├── app.py         Start-up and single-instance check
-        ├── theme.py       Themes and styling
-        ├── anim.py        Window animations
-        ├── file_icons.py  Folder and file icons
-        ├── dialogs.py     Course, event, reminder and other dialogs
-        ├── pages/         Pages (Study now, Library, Calendar, Notes, History, Settings, Help…)
-        ├── pdf/           PDF editor
-        └── windows/       Main window, mini windows, lock screen, teaching mode
 ```
 
 ## Privacy
