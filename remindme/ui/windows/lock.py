@@ -14,6 +14,17 @@ from remindme.ui.i18n import locale_name, t
 INK = (29, 29, 31)
 ACC = (0, 113, 227)
 BG = QColor("#f5f5f7")
+DARK = False
+# the lock screen follows the app theme: light themes get the light animation, dark themes the dark one
+PALETTES = {False: ((29, 29, 31), (0, 113, 227), "#f5f5f7"),
+            True: ((228, 230, 238), (77, 163, 255), "#0d0f14")}
+
+
+def set_palette(dark):
+    global INK, ACC, BG, DARK
+    INK, ACC, bg = PALETTES[bool(dark)]
+    BG = QColor(bg)
+    DARK = bool(dark)
 WAVE = .08
 NET_END = 1.5 / WAVE + 1
 D0 = NET_END - .5
@@ -300,12 +311,13 @@ class LockSurface(QWidget):
             self.build_form()
 
     def build_form(self):
-        light = self.photo is None
+        light = self.photo is None and not DARK
         fg = "#1d1d1f" if light else "white"
         self.clock = QLabel(self)
         self.clock.setStyleSheet(f"color:{fg};font-family:'Segoe UI Light','Segoe UI';font-size:96px;font-weight:300;background:transparent")
         self.date = QLabel(self)
-        self.date.setStyleSheet(f"color:{'#6e6e73' if light else 'rgba(255,255,255,.85)'};font-size:20px;background:transparent")
+        self.date.setStyleSheet(f"color:{'#6e6e73' if light else ('#a1a1aa' if self.photo is None else 'rgba(255,255,255,.85)')};"
+                                "font-size:20px;background:transparent")
         self.form = QWidget(self)
         h = QHBoxLayout(self.form)
         h.setContentsMargins(0, 0, 0, 0)
@@ -315,14 +327,21 @@ class LockSurface(QWidget):
         self.pw.setPlaceholderText(t("Password"))
         self.pw.setAlignment(Qt.AlignCenter)
         self.pw.setFixedSize(270, 46)
-        self.pw.setStyleSheet("QLineEdit{background:rgba(255,255,255,.92);border:1px solid rgba(0,0,0,.12);border-radius:23px;"
-                              "padding:0 48px 0 20px;font-size:16px;color:#1d1d1f}")
+        if DARK and self.photo is None:
+            self.pw.setStyleSheet("QLineEdit{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22);border-radius:23px;"
+                                  "padding:0 48px 0 20px;font-size:16px;color:white}")
+        else:
+            self.pw.setStyleSheet("QLineEdit{background:rgba(255,255,255,.92);border:1px solid rgba(0,0,0,.12);border-radius:23px;"
+                                  "padding:0 48px 0 20px;font-size:16px;color:#1d1d1f}")
         self.pw.returnPressed.connect(self.submit)
         h.addWidget(self.pw)
         self.go = QPushButton("→", self.form)
         self.go.setFixedSize(36, 36)
         self.go.setCursor(Qt.PointingHandCursor)
-        self.go.setStyleSheet("QPushButton{background:#1d1d1f;color:white;border:none;border-radius:18px;font-size:17px;font-weight:700}")
+        if DARK and self.photo is None:
+            self.go.setStyleSheet("QPushButton{background:white;color:#0d0f14;border:none;border-radius:18px;font-size:17px;font-weight:700}")
+        else:
+            self.go.setStyleSheet("QPushButton{background:#1d1d1f;color:white;border:none;border-radius:18px;font-size:17px;font-weight:700}")
         self.go.clicked.connect(self.submit)
         self.form.setFixedSize(270, 46)
         self.msg = QLabel(self)
@@ -410,6 +429,12 @@ def run_lock():
     core.init_db()
     if not core.lock_has():
         return 0
+    from remindme.ui import theme as app_theme
+    try:
+        app_theme.load()
+        set_palette(app_theme.is_dark())
+    except Exception:
+        set_palette(False)
     state = {"done": False}
     screens = QGuiApplication.screens()
     prim = QGuiApplication.primaryScreen()

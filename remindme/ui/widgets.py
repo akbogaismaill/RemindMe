@@ -137,9 +137,19 @@ class Clickable(QFrame):
         self.setAttribute(Qt.WA_StyledBackground, True)
 
     def mouseReleaseEvent(self, e):
-        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
-            self.clicked.emit()
+        hit = e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint())
         super().mouseReleaseEvent(e)
+        if hit:
+            # A click often rebuilds the page and deletes this very widget. Emitting from inside its own mouse handler
+            # would leave Qt running code on a deleted object (that crashed the app), so the click is delivered right
+            # after the handler has returned.
+            QTimer.singleShot(0, self._deliver_click)
+
+    def _deliver_click(self):
+        try:
+            self.clicked.emit()
+        except RuntimeError:
+            pass   # the widget was deleted before the click arrived
 
 
 class ItemRow(Clickable):

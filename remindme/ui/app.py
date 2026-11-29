@@ -60,10 +60,12 @@ def main():
             sock.readyRead.connect(win.show_window)
     server.newConnection.connect(on_connect)
 
-    if theme.STATE["glass"]:
-        win.setAttribute(Qt.WA_TranslucentBackground, True)
+    win.setAttribute(Qt.WA_TranslucentBackground, True)
     if "--tray" not in sys.argv:
         win.show()
         theme.style_window(win)
         win.go("home")
+        from PySide6.QtCore import QTimer
+        from remindme.ui.windows import tour
+        QTimer.singleShot(700, lambda: tour.maybe_start(win))
     return app.exec()

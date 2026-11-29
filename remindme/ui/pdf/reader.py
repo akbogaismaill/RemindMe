@@ -117,6 +117,18 @@ def glyph_icon(glyph, color, size=22, bold=False):
     return QIcon(pm)
 
 
+def themed_icon(button, glyph, size):
+    """Icon in the current theme's text colour, white while the tool is selected (accent background).
+    The glyph is remembered on the button so the icon can be redrawn when the theme changes."""
+    button.setProperty("glyph", glyph)
+    button.setProperty("glyph_size", size)
+    icon = QIcon()
+    for color, state in ((theme.solid_colors()["text"], QIcon.Off), ("#ffffff", QIcon.On)):
+        for mode in (QIcon.Normal, QIcon.Active):
+            icon.addPixmap(glyph_icon(glyph, color, size).pixmap(size * 2, size * 2), mode, state)
+    button.setIcon(icon)
+
+
 def shape_points(kind, r):
     x0, y0, x1, y1 = r.x0, r.y0, r.x1, r.y1
     w, h = x1 - x0, y1 - y0
@@ -444,7 +456,7 @@ class Reader(QWidget):
         b = QToolButton()
         b.setObjectName("rib")
         b.setText(text)
-        b.setIcon(glyph_icon(glyph, theme.TEXT))
+        themed_icon(b, glyph, 22)
         b.setIconSize(QSize(22, 22))
         b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
         b.setMinimumWidth(58)
@@ -466,7 +478,7 @@ class Reader(QWidget):
     def small_tool(self, glyph, tool, tip):
         b = QToolButton()
         b.setObjectName("ribsmall")
-        b.setIcon(glyph_icon(glyph, theme.TEXT, 16))
+        themed_icon(b, glyph, 16)
         b.setIconSize(QSize(18, 18))
         b.setFixedSize(30, 27)
         b.setToolTip(tip)
@@ -858,7 +870,7 @@ class Reader(QWidget):
         for key, tip in (("left", t("Align left")), ("center", t("Center")), ("right", t("Align right")), ("justify", t("Justify"))):
             b = QToolButton()
             b.setObjectName("ribsmall")
-            b.setIcon(glyph_icon("svg:al_" + key, theme.TEXT, 15))
+            themed_icon(b, "svg:al_" + key, 15)
             b.setIconSize(QSize(16, 16))
             b.setFixedSize(28, 26)
             b.setCheckable(True)
@@ -1072,7 +1084,14 @@ class Reader(QWidget):
         self.toc_add.hide()
         return w
 
+    def refresh_icons(self):
+        for b in self.findChildren(QToolButton):
+            glyph = b.property("glyph")
+            if glyph:
+                themed_icon(b, glyph, int(b.property("glyph_size") or 22))
+
     def apply_style(self):
+        self.refresh_icons()
         bg = "#2b2b2d" if theme.is_dark() else "#e8e8ec"
         self.scroll.setStyleSheet(f"QScrollArea{{background:{bg};border:none}}")
         c = theme.solid_colors()

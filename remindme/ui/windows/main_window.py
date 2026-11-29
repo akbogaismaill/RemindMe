@@ -10,15 +10,16 @@ from remindme.ui import frame, theme
 from remindme.ui.dialogs import CourseDialog, LogDialog, error
 from remindme.ui.i18n import t
 from remindme.ui.pages.general import HelpPage, HomePage, LibraryPage, SettingsPage
-from remindme.ui.pages.details import CalendarPage, DetailPage, HistoryPage, NotesPage, SearchPage
+from remindme.ui.pages.details import CalendarPage, DetailPage, HistoryPage, NotesPage, RemindersPage, SearchPage
 from remindme.ui.windows.mini import MiniWindow, PlayerBar, Timer
 
 NAV = [
-    (None, [("home", "play", "Study now"), ("calendar", "calendar", "Calendar")]),
-    ("Library", [("lib:all", "grid", "All courses"), ("lib:youtube", "youtube", "YouTube playlists"),
+    (None, [("home", "play", "Study now"), ("calendar", "calendar", "Calendar"), ("reminders", "bell", "Reminders")]),
+    ("Library", [("lib:all", "grid", "All courses"), ("lib:youtube", "youtube", "Playlists"),
                  ("lib:folder", "folder", "Folders"), ("lib:manual", "book", "Books")]),
     ("Other", [("notes", "book", "Notes"), ("history", "history", "History"), ("settings", "settings", "Settings"), ("help", "help", "Help")]),
 ]
+
 
 
 class MainWindow(QMainWindow):
@@ -66,13 +67,17 @@ class MainWindow(QMainWindow):
 
         self.pages = {"home": HomePage(self), "library": LibraryPage(self), "settings": SettingsPage(self),
                       "help": HelpPage(self), "history": HistoryPage(self), "calendar": CalendarPage(self),
-                      "detail": DetailPage(self), "notes": NotesPage(self), "search": SearchPage(self)}
+                      "detail": DetailPage(self), "notes": NotesPage(self), "search": SearchPage(self),
+                      "reminders": RemindersPage(self)}
         for p in self.pages.values():
             self.stack.addWidget(p)
         self.current = "home"
         self.build_sidebar()
         self.build_topbar()
         self.build_tray()
+        self.trim_timer = QTimer(self, interval=10 * 60 * 1000,
+                                 timeout=lambda: None if self.isVisible() and not self.isMinimized() else self.release_memory())
+        self.trim_timer.start()
         QShortcut(QKeySequence("Ctrl+K"), self, activated=lambda: (self.search.setFocus(), self.search.selectAll()))
         QShortcut(QKeySequence("Ctrl+J"), self, activated=lambda: self.go("notes"))
         QShortcut(QKeySequence("Ctrl+N"), self, activated=self.add_course)
@@ -137,6 +142,7 @@ class MainWindow(QMainWindow):
         h.setContentsMargins(20, 0, 0, 0)
         h.setSpacing(2)
         h.addStretch(1)
+        self.top_buttons = {}
         for ic, tip, slot in (("mini", t("Mini window"), lambda: self.open_mini()),):
             b = QPushButton()
             b.setObjectName("flat")
@@ -147,6 +153,7 @@ class MainWindow(QMainWindow):
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(slot)
             h.addWidget(b)
+            self.top_buttons[ic] = b
         h.addSpacing(4)
         for ic, text, slot in (("lock", t("Lock"), self.lock_now), ("book", t("Notes"), lambda: self.go("notes"))):
             b = QPushButton(text)
@@ -155,6 +162,7 @@ class MainWindow(QMainWindow):
             b.setObjectName("flat")
             b.clicked.connect(slot)
             h.addWidget(b)
+            self.top_buttons["notes" if ic == "book" else ic] = b
         h.addSpacing(10)
         sep = QWidget()
         sep.setFixedSize(1, 18)
@@ -162,7 +170,7 @@ class MainWindow(QMainWindow):
         h.addWidget(sep)
         h.addSpacing(4)
         self.max_btn = None
-        for ic, tip, slot, name in (("minimize", t("Minimize"), self.showMinimized, "wc"),
+        for ic, tip, slot, name in (("minimize", t("Minimize"), self.animated_minimize, "wc"),
                                     ("expand", t("Maximize"), self.toggle_max, "wc"),
                                     ("close", t("Close (tracking continues in the background)"), self.close, "wcClose")):
             b = QPushButton()
@@ -176,6 +184,23 @@ class MainWindow(QMainWindow):
                 self.max_btn = b
         self.update_max_icon()
 
+    def reader_gone(self, *_):
+        self.reader = None
+        QTimer.singleShot(500, self.release_memory)
+
+    def release_memory(self):
+        from PySide6.QtGui import QPixmapCache
+        QPixmapCache.clear()
+        core.trim_memory()
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        QTimer.singleShot(1500, self.release_memory)
+
+    def animated_minimize(self):
+        from remindme.ui import anim
+        anim.minimize_to_taskbar(self)
+
     def toggle_max(self):
         self.showNormal() if self.isMaximized() else self.showMaximized()
 
@@ -188,12 +213,20 @@ class MainWindow(QMainWindow):
         super().changeEvent(e)
         from PySide6.QtCore import QEvent
         if e.type() == QEvent.WindowStateChange:
+            from remindme.ui import anim
+            if self.isMinimized():
+                anim.minimized(self)
+                QTimer.singleShot(1500, self.release_memory)
+            elif e.oldState() & Qt.WindowMinimized:
+                anim.restored(self)
             self.update_max_icon()
             frame.fit_maximized(self)
             QTimer.singleShot(60, lambda: frame.fit_maximized(self))
 
     def showEvent(self, e):
         super().showEvent(e)
+        from remindme.ui import anim
+        QTimer.singleShot(1500, anim.refresh_taskbar_button)
         if not getattr(self, "_framed", False):
             self._framed = True
             frame.enable(self)
@@ -201,6 +234,9 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(60, lambda: frame.fit_maximized(self))
 
     def nativeEvent(self, event_type, message):
+        if frame.is_minimize_command(message) and self.isVisible() and not self.isMinimized():
+            QTimer.singleShot(0, self.animated_minimize)
+            return True, 0
         try:
             handled, result = frame.handle(self, message, 40)
             if handled:
@@ -247,6 +283,16 @@ class MainWindow(QMainWindow):
         if remember and self.current not in ("detail",) or (remember and self.current == "detail"):
             self.history.append((self.current, self.pages["library"].filter, self.pages["detail"].iid))
             self.history = self.history[-30:]
+        new_filter = key[4:] if key.startswith("lib:") else None
+        lib = self.pages["library"]
+        if getattr(lib, "selecting", False) and (not new_filter or new_filter != lib.filter):
+            lib.selecting, lib.selected = False, set()
+        notes = self.pages["notes"]
+        if getattr(notes, "selecting", False) and key != "notes":
+            notes.selecting, notes.selected = False, set()
+        hist = self.pages["history"]
+        if getattr(hist, "selecting", False) and key != "history":
+            hist.selecting, hist.selected = False, set()
         if key.startswith("lib:"):
             self.pages["library"].filter = key[4:]
             key = "library"
@@ -301,7 +347,7 @@ class MainWindow(QMainWindow):
             self.today = core.today_plan()
         except Exception:
             return
-        tracking = core.get_setting("tracking", "1") == "1"
+        tracking = core.get_setting("tracking", "0") == "1"
         self.status.setText(("● " if tracking else "○ ") + (t("Tracking on") if tracking else t("Tracking off")))
         self.status.setStyleSheet(f"color:{'#1fa855' if tracking else theme.MUTED};font-size:12px;font-weight:600;padding:6px 4px 0 4px")
         self.player.refresh()
@@ -317,21 +363,19 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, lambda: bar.setValue(pos))
 
     def apply_theme(self, theme_name=None, accent=None):
-        was_glass = theme.STATE["glass"]
         if theme_name:
             core.set_setting("theme", theme_name)
         if accent:
             core.set_setting("accent", accent)
         theme.load()
         QApplication.instance().setStyleSheet(theme.style())
-        if was_glass != theme.STATE["glass"]:
-            self.setAttribute(Qt.WA_TranslucentBackground, theme.STATE["glass"])
-            if self.isVisible():
-                self.hide()
-                self.show()
         theme.style_window(self)
+        if getattr(self, "reader", None) is not None:
+            self.reader.apply_style()
         if self.mini:
             theme.style_window(self.mini)
+            self.mini.refresh()
+            self.mini.update()
         self.retranslate()
 
     def retranslate(self):
@@ -360,6 +404,28 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(1500, lambda: self.reload(refresh_page=False))
         else:
             self.timer_start(it["id"])
+            path = it.get("source_url") or ""
+            if it["source"] == "manual" and os.path.isfile(path):
+                self.open_book(path, int(it.get("done") or 0) if it.get("unit") == "page" else 0)
+
+    def open_book(self, path, page=0):
+        """Opens a book's file: in the reader at the page reached, or in its default program."""
+        from remindme.ui.pdf import reader
+        try:
+            if reader.supported(path):
+                if self.reader is None:
+                    self.reader = reader.Reader(self)
+                    self.reader.setAttribute(Qt.WA_DeleteOnClose, True)
+                    self.reader.destroyed.connect(self.reader_gone)
+                self.reader.open_file(path)
+                if page > 1:
+                    # after the reader restores the last page it showed; keep that one if it is further on
+                    QTimer.singleShot(150, lambda r=self.reader: r and r.doc is not None and r.current_page() < page - 1
+                                      and r.goto_page(page - 1))
+            else:
+                os.startfile(path)
+        except Exception as e:
+            error(self, e)
 
     def open_part(self, pid):
         from remindme.ui.pdf import reader
@@ -369,6 +435,8 @@ class MainWindow(QMainWindow):
             if reader.supported(path) and os.path.isfile(path):
                 if self.reader is None:
                     self.reader = reader.Reader(self)
+                    self.reader.setAttribute(Qt.WA_DeleteOnClose, True)
+                    self.reader.destroyed.connect(self.reader_gone)
                 self.reader.open_file(path, p)
                 QTimer.singleShot(500, lambda: self.reload(refresh_page=False))
                 return True
@@ -456,7 +524,8 @@ class MainWindow(QMainWindow):
             e.accept()
             return
         e.ignore()
-        self.hide()
+        from remindme.ui import anim
+        anim.close_to_taskbar(self, self.hide, self.tray)
 
     def quit_all(self):
         from remindme.ui.dialogs import ask

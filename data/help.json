@@ -2,6 +2,96 @@
   "intro": "RemindMe remembers what you were studying and where you stopped, so you can pick up again without thinking.",
   "sections": [
     [
+      "Step-by-step guide",
+      [
+        [
+          "1. Add your first course",
+          "Press Ctrl+N or click the + card in the Library. Choose YouTube playlist and paste a link, choose Course folder and pick a folder of videos and PDFs, or choose Book / other for a book you follow by hand."
+        ],
+        [
+          "2. Add an exam date",
+          "While adding the course, tick Exam / due date and pick the date. You can also add exams in Calendar or drop your school's academic calendar PDF there."
+        ],
+        [
+          "3. Study",
+          "Open Study now and press Continue. The video opens at the second you left, or the next file opens. For a book, press Log progress after you study and write the page you reached."
+        ],
+        [
+          "4. Follow your plan",
+          "Study now shows today's target for every exam: how many videos, files or pages to finish today so you are ready in time."
+        ],
+        [
+          "5. Turn on tracking (optional)",
+          "In Settings, turn on Window tracking. RemindMe then counts the time you spend on each course by itself and fills History. Everything stays on your computer."
+        ],
+        [
+          "6. Keep notes",
+          "Press Ctrl+J for the notebook. Link a note to a course so it shows on the course page too."
+        ]
+      ]
+    ],
+    [
+      "What each section does",
+      [
+        [
+          "Study now",
+          "The home page. The course you worked on last with a Continue button, today's plan for each exam, the next exams and how long you studied today."
+        ],
+        [
+          "Calendar",
+          "Exams, holidays, registration and term dates as coloured cards with days left. Add events by hand or import the academic calendar PDF. Reminders come 7, 3 and 1 day before an exam."
+        ],
+        [
+          "Reminders",
+          "Your own reminders with a date, a time and a note. A Windows notification appears at that time, even when the window is closed."
+        ],
+        [
+          "All courses",
+          "Every course in one place as cards with progress bars. The + card adds a new one; right-click a card for rename, cover, archive and delete."
+        ],
+        [
+          "YouTube playlists",
+          "Only your playlists. Each card shows watched and remaining videos and time. Inside, the video list can be sorted, marked done or hidden."
+        ],
+        [
+          "Folders",
+          "Courses that live in a folder on your computer. Videos, PDFs and slides are listed in order; PDFs open in the built-in PDF editor."
+        ],
+        [
+          "Books",
+          "Material without a file. You enter the total and log where you got to; RemindMe shows the percentage and what is left per day."
+        ],
+        [
+          "Course page",
+          "Opens when you click a card: progress, time spent, the list of videos or files, the progress log and the notes linked to the course."
+        ],
+        [
+          "Notes",
+          "Your notebook. The list on the left, the note on the right. Notes save by themselves and can be linked to a course."
+        ],
+        [
+          "History",
+          "A timeline of each day: which programs and pages you used and how much of it was spent on courses. Use the arrows to change the day."
+        ],
+        [
+          "Settings",
+          "Theme and colour, language, window tracking and ignored programs, courses folder, screen lock, reopening apps and tabs, backups and starting with Windows."
+        ],
+        [
+          "Search",
+          "The box at the top left (Ctrl+K) searches courses, videos, files, notes and history together."
+        ],
+        [
+          "Top bar",
+          "Mini window opens a small always-on-top card and music player. Lock locks the screen. Notes opens the notebook."
+        ],
+        [
+          "Tracking indicator",
+          "At the bottom left of the menu. A green dot means tracking is on, an empty dot means it is off."
+        ]
+      ]
+    ],
+    [
       "Getting started",
       [
         [
@@ -285,10 +375,6 @@
     [
       "Your data stays on this computer",
       "Courses, notes, history and settings are kept in a single file on this computer. Nothing is sent anywhere; only YouTube is contacted to read playlist titles."
-    ],
-    [
-      "Built with",
-      "Python, Qt (PySide6) and PyMuPDF."
     ]
   ]
 }

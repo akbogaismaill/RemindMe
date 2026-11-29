@@ -3,7 +3,7 @@ import time
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QSlider, QVBoxLayout, QWidget
 
 from remindme import core
 from remindme.ui import theme
@@ -202,8 +202,7 @@ class MiniWindow(QWidget):
         self.clock = None
         self.mrows = []
         self.setWindowTitle(core.APP_TITLE + " Mini")
-        if theme.STATE["glass"]:
-            self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setWindowIcon(theme.app_icon())
         self.setAttribute(Qt.WA_StyledBackground, True)
 
@@ -212,6 +211,11 @@ class MiniWindow(QWidget):
         self.v.setSpacing(0)
         self.top = QWidget()
         self.top.setFixedHeight(34)
+        self.top.setObjectName("minitop")
+        # A fully transparent pixel lets the click fall through to the window behind, so the whole bar gets a
+        # barely visible fill and can be grabbed anywhere to move the window.
+        self.top.setAttribute(Qt.WA_StyledBackground, True)
+        self.top.setStyleSheet("#minitop{background:rgba(128,128,128,0.02);border-radius:8px}")
         self.top.installEventFilter(self)
         self.v.addWidget(self.top)
         self.holder = QVBoxLayout()
@@ -221,6 +225,14 @@ class MiniWindow(QWidget):
         self.setWindowOpacity(max(.3, min(1, op)))
         QTimer(self, timeout=self.tick, interval=1000).start()
 
+
+    def paintEvent(self, _):
+        # the current theme's background: solid for light/dark, see-through over the blur for glass
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(theme.qcolor(theme.C["side"]))
+        p.drawRoundedRect(self.rect(), 8, 8)
 
     def place(self):
         from PySide6.QtGui import QGuiApplication
@@ -252,6 +264,28 @@ class MiniWindow(QWidget):
         theme.style_window(self)
         self.raise_()
         self.activateWindow()
+        from remindme.ui import anim
+        QTimer.singleShot(1500, anim.refresh_taskbar_button)
+
+    def animated_minimize(self):
+        from remindme.ui import anim
+        anim.minimize_to_taskbar(self)
+
+    def nativeEvent(self, event_type, message):
+        from remindme.ui import frame
+        if frame.is_minimize_command(message) and self.isVisible() and not self.isMinimized():
+            QTimer.singleShot(0, self.animated_minimize)
+            return True, 0
+        return super().nativeEvent(event_type, message)
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.WindowStateChange:
+            from remindme.ui import anim
+            if self.isMinimized():
+                anim.minimized(self)
+            elif e.oldState() & Qt.WindowMinimized:
+                anim.restored(self)
 
     def switch_kind(self):
         self.show_kind("study" if self.kind == "music" else "music")
@@ -264,20 +298,13 @@ class MiniWindow(QWidget):
         h = QHBoxLayout(self.top)
         h.setContentsMargins(10, 0, 0, 0)
         h.setSpacing(0)
-        logo = QLabel()
-        logo.setPixmap(theme.app_icon().pixmap(16, 16))
-        h.addWidget(logo)
-        h.addSpacing(6)
-        n = label(t("Now playing") if self.kind == "music" else core.APP_TITLE)
-        n.setStyleSheet("font-weight:600;font-size:12px")
-        h.addWidget(n)
         h.addStretch(1)
         if self.kind == "music":
             switch = ("study", t("Study mini: course and apps"))
         else:
             switch = ("music", t("Music mini: now playing"))
         for ic, slot, tip in ((switch[0], self.switch_kind, switch[1]), ("opacity", self.toggle_op, t("Transparency")),
-                              ("minimize", self.showMinimized, t("Minimize")),
+                              ("minimize", self.animated_minimize, t("Minimize")),
                               ("expand", self.window.show_window, t("Open main window")), ("close", self.close, t("Close"))):
             b = QPushButton()
             b.setIcon(theme.icon(ic, theme.TEXT, 13 if ic in ("music", "study") else 12))
@@ -567,7 +594,13 @@ class MiniWindow(QWidget):
 
     def closeEvent(self, e):
         self.save_pos()
-        e.accept()
+        if not self.isVisible():
+            e.accept()
+            return
+        # Qt ignores close() called from inside closeEvent, so the window is hidden once the letter is on its way
+        e.ignore()
+        from remindme.ui import anim
+        anim.close_to_taskbar(self, self.hide, getattr(self.window, "tray", None))
 
 
 def MiniBars(apps, on_click):

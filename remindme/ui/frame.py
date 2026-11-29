@@ -1,6 +1,7 @@
 import ctypes
 import ctypes.wintypes as wt
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QAbstractButton, QLineEdit
 
@@ -21,10 +22,11 @@ class NCCALCSIZE_PARAMS(ctypes.Structure):
     _fields_ = [("rgrc", wt.RECT * 3), ("lppos", ctypes.c_void_p)]
 
 
-def enable(widget):
+def enable(widget, dialog=False):
     hwnd = int(widget.winId())
     style = user32.GetWindowLongW(hwnd, -16)
-    user32.SetWindowLongW(hwnd, -16, style | WS_THICKFRAME | WS_CAPTION | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_SYSMENU)
+    extra = WS_THICKFRAME | WS_CAPTION | WS_SYSMENU | (0 if dialog else WS_MAXIMIZEBOX | WS_MINIMIZEBOX)
+    user32.SetWindowLongW(hwnd, -16, style | extra)
     dwmapi.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(MARGINS(-1, -1, -1, -1)))
     user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0020 | 0x0002 | 0x0001 | 0x0004 | 0x0010)
 
@@ -67,7 +69,7 @@ def fit_maximized(widget):
         widget.setContentsMargins(0, 0, 0, 0)
 
 
-def handle(widget, message, caption_height):
+def handle(widget, message, caption_height, resizable=True):
     msg = wt.MSG.from_address(int(message))
     if msg.message == WM_NCCALCSIZE:
         if msg.wParam:
@@ -78,7 +80,7 @@ def handle(widget, message, caption_height):
     if msg.message == WM_NCHITTEST:
         pos = widget.mapFromGlobal(QCursor.pos())
         x, y, w, h = pos.x(), pos.y(), widget.width(), widget.height()
-        if not widget.isMaximized():
+        if resizable and not widget.isMaximized():
             left, right, top, bottom = x < BORDER, x >= w - BORDER, y < BORDER, y >= h - BORDER
             if top and left:
                 return True, HTTOPLEFT
@@ -103,3 +105,36 @@ def handle(widget, message, caption_height):
             if not interactive:
                 return True, HTCAPTION
     return False, 0
+
+
+def dialog_init(dlg):
+    # Dialogs drop the white Windows title bar and use the same custom frame as the main window
+    dlg.setWindowFlags(dlg.windowFlags() | Qt.FramelessWindowHint)
+
+
+def dialog_shown(dlg):
+    if not dlg.property("_framed"):
+        dlg.setProperty("_framed", True)
+        enable(dlg, dialog=True)
+        from remindme.ui import theme
+        theme.style_window(dlg)
+
+
+def dialog_native(dlg, message):
+    try:
+        return handle(dlg, message, 56, resizable=False)
+    except Exception:
+        return False, 0
+
+
+WM_SYSCOMMAND, SC_MINIMIZE = 0x0112, 0xF020
+
+
+def is_minimize_command(message):
+    """True for the minimize request Windows sends when the taskbar button of the active window is clicked
+    (and for Win+Down), so the window can play its own animation instead."""
+    try:
+        msg = wt.MSG.from_address(int(message))
+        return msg.message == WM_SYSCOMMAND and (msg.wParam & 0xFFF0) == SC_MINIMIZE
+    except Exception:
+        return False

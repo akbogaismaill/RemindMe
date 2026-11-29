@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDateEdit, QD
                                QPlainTextEdit, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from remindme import core
+from remindme.ui import frame, theme
 from remindme.ui.i18n import t
 from remindme.ui.widgets import button, label
 
@@ -27,12 +28,27 @@ def ask(parent, text):
 class Base(QDialog):
     def __init__(self, parent, title):
         super().__init__(parent)
+        theme.glass_dialog(self)
+        frame.dialog_init(self)
         self.setWindowTitle(title)
         self.setMinimumWidth(520)
         self.v = QVBoxLayout(self)
         self.v.setContentsMargins(24, 20, 24, 20)
         self.v.setSpacing(12)
         self.v.addWidget(label(title, "h2"))
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        frame.dialog_shown(self)
+        theme.style_date_pickers(self)
+
+    def nativeEvent(self, event_type, message):
+        handled, result = frame.dialog_native(self, message)
+        if handled:
+            return True, result
+        return super().nativeEvent(event_type, message)
+
+    def paintEvent(self, e):        theme.paint_dialog_bg(self)
 
     def buttons(self, ok_text, extra=None):
         row = QHBoxLayout()
@@ -65,7 +81,7 @@ class CourseDialog(Base):
         sh = QHBoxLayout(seg)
         sh.setContentsMargins(2, 2, 2, 2)
         self.sources = ["youtube", "folder", "manual"]
-        for i, (key, name) in enumerate((("youtube", "YouTube playlist"), ("folder", "Course folder"), ("manual", "Book / other"))):
+        for i, (key, name) in enumerate((("youtube", "Playlist"), ("folder", "Course folder"), ("manual", "Book / other"))):
             b = button(t(name), "seg")
             b.setCheckable(True)
             b.setChecked(key == src)
@@ -78,8 +94,8 @@ class CourseDialog(Base):
         yt = QWidget()
         f = QFormLayout(yt)
         self.url = QLineEdit(item["source_url"] if item and src == "youtube" else "")
-        self.url.setPlaceholderText("https://www.youtube.com/playlist?list=…")
-        f.addRow(t("YouTube playlist link"), self.url)
+        self.url.setPlaceholderText("https://…")
+        f.addRow(t("Playlist link"), self.url)
         f.addRow("", label(t("A link to a video in the playlist also works (if it contains &list=)."), "small", wrap=True))
         self.stack.addWidget(yt)
         fo = QWidget()
@@ -105,6 +121,11 @@ class CourseDialog(Base):
         self.done_box = QDoubleSpinBox()
         self.done_box.setRange(0, 1_000_000)
         self.done_box.setDecimals(0)
+        frow = QHBoxLayout()
+        self.book_file = QLineEdit(item["source_url"] if item and src == "manual" else "")
+        frow.addWidget(self.book_file, 1)
+        frow.addWidget(button(t("Choose…"), "plain", self.pick_file))
+        f.addRow(t("File"), frow)
         f.addRow(t("Type"), self.kind)
         f.addRow(t("Unit"), self.unit)
         f.addRow(t("Total"), self.total)
@@ -170,6 +191,24 @@ class CourseDialog(Base):
             if not self.title.text():
                 self.title.setText(os.path.basename(d))
 
+    def pick_file(self):
+        start = os.path.dirname(self.book_file.text()) or core.get_setting("courses_dir", core.DEFAULT_COURSES)
+        path, _ = QFileDialog.getOpenFileName(self, t("Choose a file"), start)
+        if not path:
+            return
+        path = os.path.normpath(path)
+        self.book_file.setText(path)
+        if not self.title.text():
+            self.title.setText(os.path.splitext(os.path.basename(path))[0])
+        if path.lower().endswith(".pdf") and not self.total.value():
+            try:
+                import fitz
+                with fitz.open(path) as d:
+                    self.total.setValue(d.page_count)
+                self.unit.setCurrentIndex(max(0, self.unit.findData("page")))
+            except Exception:
+                pass
+
     def save(self):
         src = self.sources[self.kind_group.checkedId()]
         data = {"source": src, "title": self.title.text().strip(), "deadline_label": self.label_.text().strip(),
@@ -180,8 +219,8 @@ class CourseDialog(Base):
             raise ValueError(t("Example: 1-80"))
         if src == "youtube":
             url = self.url.text().strip()
-            if "list=" not in url or not re.search(r"youtube\.com|youtu\.be", url):
-                raise ValueError(t("Enter a valid YouTube link"))
+            if not re.match(r"https?://\S+\.\S+", url):
+                raise ValueError(t("Enter a valid playlist link"))
             data["source_url"] = url
         elif src == "folder":
             path = self.folder.text().strip().strip('"')
@@ -191,8 +230,11 @@ class CourseDialog(Base):
         else:
             if not data["title"]:
                 raise ValueError(t("Title and date are required"))
+            path = self.book_file.text().strip().strip('"')
+            if path and not os.path.isfile(path):
+                raise ValueError(t("File not found: {p}", p=path))
             data.update(kind=self.kind.currentData(), unit=self.unit.currentData() or "page", total=self.total.value(),
-                        done=self.done_box.value(), source_url="")
+                        done=self.done_box.value(), source_url=path)
         self.result_item = core.save_item(data, self.item["id"] if self.item else None)
 
 
@@ -279,6 +321,27 @@ class EventDialog(Base):
             core.event_update(self.event["id"], e)
         else:
             core.events_save(e)
+
+
+class ReminderDialog(Base):
+    def __init__(self, parent):
+        super().__init__(parent, t("New reminder"))
+        f = QFormLayout()
+        self.when = QDateTimeEdit(QDateTime.currentDateTime().addSecs(3600))
+        self.when.setCalendarPopup(True)
+        self.when.setDisplayFormat("dd.MM.yyyy  HH:mm")
+        self.when.setMinimumDateTime(QDateTime.currentDateTime())
+        f.addRow(t("Date and time"), self.when)
+        self.note = QPlainTextEdit()
+        self.note.setPlaceholderText(t("e.g. Revise chapter 4 before the lab"))
+        self.note.setFixedHeight(110)
+        f.addRow(t("Note"), self.note)
+        self.v.addLayout(f)
+        self.buttons(t("Save"))
+        self.note.setFocus()
+
+    def save(self):
+        core.reminder_add(self.when.dateTime().toSecsSinceEpoch(), self.note.toPlainText())
 
 
 class PasteDialog(Base):
@@ -487,7 +550,7 @@ def build_course_menu(parent, window, item, on_change, details=True):
         m.addAction(t("Open folder"), lambda: os.startfile(item["source_url"]))
     elif item["source"] == "youtube" and item.get("source_url"):
         m.addSeparator()
-        m.addAction(t("Open on YouTube"), lambda: __import__("webbrowser").open(item["source_url"]))
+        m.addAction(t("Open in browser"), lambda: __import__("webbrowser").open(item["source_url"]))
     m.addSeparator()
     m.addAction(t("Delete"), delete)
     return m

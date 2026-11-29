@@ -2,8 +2,8 @@ import json
 import os
 from datetime import datetime
 
-from PySide6.QtCore import QEvent, QLocale, Qt, QTimer
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLayout, QLineEdit, QScrollArea,
+from PySide6.QtCore import QEvent, QLocale, QPoint, Qt, QTimer
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLayout, QLineEdit, QScrollArea,
                                QVBoxLayout, QWidget)
 
 from remindme import core
@@ -107,7 +107,7 @@ class HomePage(Page):
             e = label(t("Your library is empty"), "h2")
             e.setAlignment(Qt.AlignCenter)
             v.addWidget(e)
-            s = label(t("Add a YouTube playlist link, a course folder or a book.") + "\n" +
+            s = label(t("Add a playlist link, a course folder or a book.") + "\n" +
                       t("RemindMe keeps track of what you watch and where you left off."), "sub")
             s.setAlignment(Qt.AlignCenter)
             v.addWidget(s)
@@ -250,10 +250,33 @@ class PlusTile(QWidget):
         p.drawLine(QPointF(c.x(), c.y() - arm), QPointF(c.x(), c.y() + arm))
 
 
+class DragTile(Clickable):
+    """A course card that can be picked up and dropped somewhere else in the library."""
+
+    def __init__(self, page, iid):
+        super().__init__("tile")
+        self.page, self.iid = page, iid
+        self.press_pos = QPoint()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.press_pos = e.position().toPoint()
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if (e.buttons() & Qt.LeftButton and not self.page.selecting
+                and (e.position().toPoint() - self.press_pos).manhattanLength() >= QApplication.startDragDistance()):
+            self.page.start_drag(self)
+            return
+        super().mouseMoveEvent(e)
+
+
 class LibraryPage(Page):
-    TITLES = {"all": "All courses", "youtube": "YouTube playlists", "folder": "Folders", "manual": "Books"}
-    SORTS = [("recent", "Recently studied"), ("az", "Name A → Z"), ("za", "Name Z → A"), ("new", "Newest added"),
-             ("old", "Oldest added"), ("most", "Most progress"), ("least", "Least progress"), ("exam", "Nearest exam")]
+    TITLES = {"all": "All courses", "youtube": "Playlists", "folder": "Folders", "manual": "Books"}
+    SORTS = [("custom", "My order"), ("recent", "Recently studied"), ("az", "Name A → Z"), ("za", "Name Z → A"),
+             ("new", "Newest added"), ("old", "Oldest added"), ("most", "Most progress"), ("least", "Least progress"),
+             ("exam", "Nearest exam")]
+    MIME = "application/x-remindme-card"
 
     def sort_key(self):
         k = core.get_setting("lib_sort", "recent")
@@ -263,8 +286,18 @@ class LibraryPage(Page):
         core.set_setting("lib_sort", k)
         self.refresh()
 
+    def custom_order(self):
+        try:
+            return [int(x) for x in json.loads(core.get_setting("lib_order", "[]") or "[]")]
+        except (ValueError, TypeError):
+            return []
+
     def sorted_items(self, items):
         k = self.sort_key()
+        if k == "custom":
+            pos = {iid: i for i, iid in enumerate(self.custom_order())}
+            # courses never placed by hand come after the placed ones, newest last
+            return sorted(items, key=lambda i: (pos.get(i["id"], len(pos)), i.get("created") or 0))
         far = float("inf")
         keyf = {"az": lambda i: core.natural_key(i["title"] or ""),
                 "za": lambda i: core.natural_key(i["title"] or ""),
@@ -281,6 +314,7 @@ class LibraryPage(Page):
         self.cards = []
         self.selecting = False
         self.selected = set()
+        self.drag = None
 
     def refresh(self):
         items = [i for i in self.window.items if self.filter == "all" or i["source"] == self.filter]
@@ -312,13 +346,9 @@ class LibraryPage(Page):
                 sc.currentIndexChanged.connect(lambda _i, c=sc: self.set_sort(c.currentData()))
                 top.addWidget(sc)
                 top.addSpacing(4)
-                sb = button(t("Select and delete"), "plain", lambda: self.set_selecting(True))
-                sb.setStyleSheet("QPushButton{color:#d70015}")
-                top.addWidget(sb)
+                top.addWidget(button(t("Select"), "plain", lambda: self.set_selecting(True)))
         v.addSpacing(4)
         v.addLayout(top)
-        if self.selecting:
-            v.addWidget(label(t("Click courses to select them, then press Delete selected."), "small", wrap=True))
         missing = [i for i in items if i.get("missing")]
         if missing:
             v.addSpacing(10)
@@ -341,10 +371,11 @@ class LibraryPage(Page):
             self.cards.insert(0, self.add_card())
         v.addLayout(self.grid)
         v.addStretch(1)
+        self.body.setAcceptDrops(not self.selecting)
         self.layout_cards()
 
     def card(self, it):
-        c = Clickable("tile")
+        c = DragTile(self, it["id"])
         c.clicked.connect(lambda i=it: self.card_clicked(i))
         c.setContextMenuPolicy(Qt.CustomContextMenu)
         c.customContextMenuRequested.connect(lambda _p, i=it: self.card_menu(i))
@@ -377,7 +408,7 @@ class LibraryPage(Page):
         return c
 
     def add_card(self):
-        names = {"youtube": "Add YouTube playlist", "folder": "Add course folder", "manual": "Add book"}
+        names = {"youtube": "Add playlist", "folder": "Add course folder", "manual": "Add book"}
         c = Clickable("tile")
         c.setFixedWidth(180)
         c.setToolTip(t(names.get(self.filter, "New course")))
@@ -394,7 +425,7 @@ class LibraryPage(Page):
     def card_clicked(self, it):
         if self.selecting:
             self.selected ^= {it["id"]}
-            self.refresh()
+            QTimer.singleShot(0, self.refresh)
         else:
             self.window.open_detail(it["id"])
 
@@ -437,9 +468,104 @@ class LibraryPage(Page):
         if not self.cards:
             return
         cols = max(1, (self.viewport().width() - 80 + 18) // (180 + 18))
+        for c in self.cards:
+            self.grid.removeWidget(c)
         for i, c in enumerate(self.cards):
             self.grid.addWidget(c, i // cols, i % cols, Qt.AlignTop | Qt.AlignLeft)
+        for col in range(self.grid.columnCount()):
+            self.grid.setColumnStretch(col, 0)
         self.grid.setColumnStretch(cols, 1)
+
+    # ---------------------------------------------------------------- drag and drop ordering
+    def start_drag(self, tile):
+        from PySide6.QtCore import QMimeData
+        from PySide6.QtGui import QDrag, QPainter
+        if self.selecting or tile not in self.cards:
+            return
+        before = list(self.cards)
+        self.drag = tile
+        pm = tile.grab()
+        faded = pm.copy()
+        faded.fill(Qt.transparent)
+        p = QPainter(faded)
+        p.setOpacity(.85)
+        p.drawPixmap(0, 0, pm)
+        p.end()
+        d = QDrag(tile)
+        md = QMimeData()
+        md.setData(self.MIME, str(tile.iid).encode())
+        d.setMimeData(md)
+        d.setPixmap(faded)
+        d.setHotSpot(tile.press_pos)
+        tile.setGraphicsEffect(None)
+        from PySide6.QtWidgets import QGraphicsOpacityEffect
+        eff = QGraphicsOpacityEffect(tile)
+        eff.setOpacity(.25)
+        tile.setGraphicsEffect(eff)
+        result = d.exec(Qt.MoveAction)
+        tile.setGraphicsEffect(None)
+        self.drag = None
+        if result == Qt.MoveAction and self.cards != before:
+            # rebuilding the page deletes the card whose mouse handler is still running; do it right after
+            QTimer.singleShot(0, self.save_order)
+        elif self.cards != before:
+            self.cards = before
+            self.layout_cards()
+
+    def drop_index(self, pos):
+        """Index in self.cards the dragged card should take for a cursor at `pos` (body coordinates)."""
+        first = 0 if self.cards and isinstance(self.cards[0], DragTile) else 1
+        best, best_d = None, None
+        for i in range(first, len(self.cards)):
+            g = self.cards[i].geometry()
+            if g.adjusted(-9, -11, 9, 11).contains(pos):
+                return i
+            c = g.center()
+            dist = (c.x() - pos.x()) ** 2 + (c.y() - pos.y()) ** 2
+            if best_d is None or dist < best_d:
+                best, best_d = i, dist
+        return best
+
+    def drag_move(self, pos):
+        if self.drag is None:
+            return
+        i = self.drop_index(pos)
+        if i is not None and self.cards.index(self.drag) != i:
+            self.cards.remove(self.drag)
+            self.cards.insert(i, self.drag)
+            self.layout_cards()
+        # scroll while the card is held near the top or bottom edge
+        y = self.body.mapTo(self.viewport(), pos).y()
+        bar = self.verticalScrollBar()
+        if y < 50:
+            bar.setValue(bar.value() - 24)
+        elif y > self.viewport().height() - 50:
+            bar.setValue(bar.value() + 24)
+
+    def save_order(self):
+        shown = [c.iid for c in self.cards if isinstance(c, DragTile)]
+        everything = [i["id"] for i in self.sorted_items(list(self.window.items))]
+        subset = set(shown)
+        it = iter(shown)
+        merged = [next(it) if iid in subset else iid for iid in everything]
+        core.set_setting("lib_order", json.dumps(merged))
+        if self.sort_key() != "custom":
+            core.set_setting("lib_sort", "custom")
+            self.window.toast(t("Sorted by your own order"))
+        self.refresh()
+
+    def eventFilter(self, obj, ev):
+        if obj is self.body and self.drag is not None:
+            if ev.type() in (QEvent.DragEnter, QEvent.DragMove) and ev.mimeData().hasFormat(self.MIME):
+                ev.setDropAction(Qt.MoveAction)
+                ev.accept()
+                self.drag_move(ev.position().toPoint())
+                return True
+            if ev.type() == QEvent.Drop and ev.mimeData().hasFormat(self.MIME):
+                ev.setDropAction(Qt.MoveAction)
+                ev.accept()
+                return True
+        return super().eventFilter(obj, ev)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -493,7 +619,6 @@ class SettingsPage(Page):
         h.setContentsMargins(16, 12, 16, 12)
         col = QVBoxLayout()
         col.addWidget(label(t("App language"), "rowTitle"))
-        col.addWidget(label(t("Changes all text, dates and notifications."), "small"))
         h.addLayout(col, 1)
         seg = QWidget()
         seg.setObjectName("segbox")
@@ -515,15 +640,15 @@ class SettingsPage(Page):
         cv = QVBoxLayout(c)
         cv.setContentsMargins(16, 12, 16, 12)
         cv.setSpacing(12)
-        cv.addWidget(self.toggle(t("Window tracking"), t("Records the active window title every 3 seconds. Pauses after 5 minutes of inactivity, keeps going while you watch videos."),
-                                 s["tracking"], lambda on: core.settings_set({"tracking": on})))
+        self.tracking_row = self.toggle(t("Window tracking"), t("Records the active window title every 3 seconds. Pauses after 5 minutes of inactivity, keeps going while you watch videos."),
+                                        s["tracking"], self.set_tracking)
+        cv.addWidget(self.tracking_row)
         cv.addWidget(self.toggle(t("Start with Windows"), t("Runs quietly in the background so no tracking is missed."),
                                  s["autostart"], lambda on: core.settings_set({"autostart": on})))
         cv.addWidget(self.toggle(t("Exam reminders"), t("Windows notifications 7, 3 and 1 day before an exam and on the day itself, with how many videos or pages are left. After 20:00 you get one reminder if today's plan is unfinished. Only between 09:00 and 22:00."),
                                  s["notify"], lambda on: core.settings_set({"notify": on})))
         row = QVBoxLayout()
         row.addWidget(label(t("Courses folder"), "rowTitle"))
-        row.addWidget(label(t("Each subfolder becomes a separate course; new folders and files are added automatically every 5 minutes."), "small", wrap=True))
         line = QHBoxLayout()
         self.cdir = QLineEdit(s["courses_dir"])
         line.addWidget(self.cdir, 1)
@@ -545,13 +670,6 @@ class SettingsPage(Page):
         r = QHBoxLayout()
         col = QVBoxLayout()
         col.addWidget(label(t("Lock password"), "rowTitle"))
-        if has and core.lock_is_default():
-            hint = t("Default password: remindme. Change it to keep others out.")
-        elif has:
-            hint = t("Set. If you forget it, just restart the computer; the lock is removed at startup.")
-        else:
-            hint = t("No password yet. Set one before locking.")
-        col.addWidget(label(hint, "small", wrap=True))
         r.addLayout(col, 1)
         r.addWidget(button(t("Change password") if has else t("Set password"), "plain", self.password))
         if has:
@@ -560,38 +678,35 @@ class SettingsPage(Page):
         r = QHBoxLayout()
         col = QVBoxLayout()
         col.addWidget(label(t("Lock screen image"), "rowTitle"))
-        col.addWidget(label(t("Your own image is in use.") if core.lock_bg_file()
-                            else t("Default: animated DNA helix and a forming neural network on a light background."), "small", wrap=True))
         r.addLayout(col, 1)
         r.addWidget(button(t("Choose image"), "plain", self.pick_bg))
         if core.lock_bg_file():
             r.addWidget(button(t("Back to default"), "plain", self.reset_bg))
         cv.addLayout(r)
-        cv.addWidget(label(t("Locks the screen from any program. The Lock button at the top and the lock in the mini window do the same.") + " (Ctrl+Alt+L)", "small", wrap=True))
         v.addWidget(c)
 
-        v.addWidget(section(t("Firefox tabs")))
+        v.addWidget(section(t("Browser tabs")))
         fx = core.fx_info()
         c = Card()
         cv = QVBoxLayout(c)
         cv.setContentsMargins(16, 12, 16, 12)
         cv.setSpacing(12)
-        cv.addWidget(self.toggle(t("Reopen last tabs when the computer starts"),
-                                 t("While Firefox is open its tabs are saved every 15 seconds. Even if you shut down without closing them, they are reopened with their windows at startup when Firefox is closed."),
+        cv.addWidget(self.toggle(t("Reopen browsers with their tabs when the computer starts"),
+                                 t("If you shut down or restart while Chrome, Edge, Brave, Opera, Vivaldi or Firefox is open, it opens again at the next start with the windows and tabs you had. Browsers you closed yourself before shutting down stay closed."),
                                  fx["boot"], lambda on: core.settings_set({"fx_boot": on})))
-        cv.addWidget(self.toggle(t("Restore tabs if Firefox opens empty"),
-                                 t("If Firefox opens with a single tab after you closed it, the tabs from the last session are added."),
+        cv.addWidget(self.toggle(t("Restore tabs if a browser opens empty"),
+                                 t("If Chrome, Edge, Brave, Opera, Vivaldi or Firefox is closed and then opens again with a single empty tab, the tabs from the last session are brought back."),
                                  fx["reopen"], lambda on: core.settings_set({"fx_reopen": on})))
         last = fx.get("last")
         r = QHBoxLayout()
         if not fx["found"]:
-            r.addWidget(label(t("No Firefox profile folder, or Firefox has never been opened."), "small"), 1)
+            r.addStretch(1)
         elif last:
             n = len(core.fx_urls(last.get("windows")))
             r.addWidget(label(f"{t('Saved tabs')}: {tn(n, '{n} tab', '{n} tabs')}", "small"), 1)
             r.addWidget(button(t("Open all"), "plain", self.open_fx))
         else:
-            r.addWidget(label(t("Nothing saved yet. Saving starts when Firefox opens."), "small"), 1)
+            r.addStretch(1)
         cv.addLayout(r)
         v.addWidget(c)
 
@@ -608,7 +723,7 @@ class SettingsPage(Page):
         icons = QFileIconProvider()
         apps = core.resume_apps()
         if not apps:
-            cv.addWidget(label(t("No apps yet. Add the programs you want back after a restart, e.g. Chrome or VS Code."), "small", wrap=True))
+            cv.addWidget(label(t("No apps added yet."), "small"))
         for a in apps:
             r = QHBoxLayout()
             ic = QLabel()
@@ -634,27 +749,14 @@ class SettingsPage(Page):
         col = QVBoxLayout()
         col.addWidget(label(t("Automatic backup"), "rowTitle"))
         lb = s["last_backup"]
-        info = t("A copy is made every day; the last 14 days are kept.")
         if lb:
-            info += " " + t("Last backup: {d}", d=datetime.fromtimestamp(lb).strftime("%d.%m.%Y %H:%M"))
-        col.addWidget(label(info, "small", wrap=True))
+            col.addWidget(label(t("Last backup: {d}", d=datetime.fromtimestamp(lb).strftime("%d.%m.%Y %H:%M")), "small"))
         r.addLayout(col, 1)
         r.addWidget(button(t("Back up now"), "plain", self.backup))
         r.addWidget(button(t("Open folder"), "plain", core.open_backups))
         cv.addLayout(r)
         v.addWidget(c)
 
-        v.addWidget(section(t("Notifications")))
-        c = Card()
-        cv = QHBoxLayout(c)
-        cv.setContentsMargins(16, 12, 16, 12)
-        cv.addWidget(label(t("Exam reminders"), "rowTitle"), 1)
-        cv.addWidget(button(t("Test"), "plain", self.test_notify))
-        v.addWidget(c)
-
-        v.addWidget(section(t("Privacy")))
-        v.addWidget(label(t("All data stays on this computer:") + " " + s["db"] + "\n" +
-                          t("No screenshots are taken, only window titles are recorded. The internet is used only for YouTube lists and cover images."), "small", wrap=True))
         v.addStretch(1)
 
     def add_app(self):
@@ -717,9 +819,6 @@ class SettingsPage(Page):
         top.addStretch(1)
         top.addWidget(button(t("Add program…"), "plain", self.add_excluded_app))
         cv.addLayout(top)
-        cv.addWidget(label(t("Apps used in the last 30 days. Stop tracking an app and it is no longer recorded in History, "
-                             "the charts or study time.") if tab == "tracked" else
-                           t("These apps and window-title words are never recorded."), "small", wrap=True))
         icons = QFileIconProvider()
 
         def row(title, sub, exe, btn_text, slot, danger):
@@ -857,9 +956,9 @@ class SettingsPage(Page):
             error(self, t("Backup failed: ") + str(e))
         self.refresh()
 
-    def test_notify(self):
-        ok = core.notify(core.APP_TITLE, core.T("Notifications are working. You will be reminded 7, 3 and 1 day before exams."))
-        self.window.toast(t("Notification sent") if ok else t("Notification could not be sent"))
+    def set_tracking(self, on):
+        core.settings_set({"tracking": on})
+        self.window.reload(refresh_page=False)
 
     def toggle(self, title, desc, on, slot):
         w = QWidget()
@@ -867,7 +966,6 @@ class SettingsPage(Page):
         h.setContentsMargins(0, 0, 0, 0)
         col = QVBoxLayout()
         col.addWidget(label(title, "rowTitle"))
-        col.addWidget(label(desc, "small", wrap=True))
         h.addLayout(col, 1)
         cb = QCheckBox()
         cb.setChecked(bool(on))
@@ -892,12 +990,26 @@ class SettingsPage(Page):
 
 
 class HelpPage(Page):
+    def start_tour(self):
+        from remindme.ui.windows import tour
+        QTimer.singleShot(0, lambda: tour.maybe_start(self.window, force=True))
+
     def refresh(self):
         with open(os.path.join(core.BASE, "data", "help.json"), encoding="utf-8") as f:
             data = json.load(f)
         v = self.reset()
         v.addWidget(label(t("Help"), "h1"))
         v.addWidget(label(t(data["intro"]), "sub", wrap=True))
+        c = Card()
+        r = QHBoxLayout(c)
+        r.setContentsMargins(16, 14, 16, 14)
+        col = QVBoxLayout()
+        col.addWidget(label(t("Teaching mode"), "rowTitle"))
+        col.addWidget(label(t("A guided walk through every page. Each part is highlighted on screen and explained step by step."),
+                            "small", wrap=True))
+        r.addLayout(col, 1)
+        r.addWidget(button(t("Start teaching mode"), "primary", self.start_tour))
+        v.addWidget(c)
         for title, rows in data["sections"]:
             v.addWidget(section(t(title)))
             c = Card()
@@ -942,7 +1054,7 @@ class HelpPage(Page):
             cv.addWidget(label(t(h), "rowTitle"))
             cv.addWidget(label(t(body, author=core.APP_AUTHOR), "small", wrap=True))
         r = QHBoxLayout()
-        r.addWidget(label(f"{t('Data file')}: {core.DB_PATH}", "small", wrap=True), 1)
+        r.addWidget(label(t("Your data is kept in a single file in the app folder."), "small", wrap=True), 1)
         r.addWidget(button(t("Open folder"), "plain",
                            lambda: os.startfile(os.path.dirname(os.path.abspath(core.DB_PATH)))))
         cv.addLayout(r)

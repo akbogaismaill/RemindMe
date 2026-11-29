@@ -50,14 +50,18 @@ def apply(theme_name, accent):
     C.update(PALETTES[mode])
     if STATE["glass"]:
         a = "rgba(255,255,255,{})" if mode == "light" else "rgba(30,30,32,{})"
-        C.update(bg=a.format(".55"), side=a.format(".35"), player=a.format(".45"))
+        # Enough tint that a bright or busy window behind cannot wash out the text (the blur still shows through),
+        # and stronger secondary text so labels and descriptions do not fade into the frosted background.
         if mode == "light":
-
-            C.update(fill="rgba(0,0,0,.05)", fill2="rgba(0,0,0,.08)", hover="rgba(0,0,0,.11)",
-                     seg_on="rgba(255,255,255,.96)", track="rgba(0,0,0,.10)", line="rgba(0,0,0,.08)")
+            C.update(bg=a.format(".62"), side=a.format(".50"), player=a.format(".66"), muted="#4e4e54")
         else:
-            C.update(fill="rgba(255,255,255,.07)", fill2="rgba(255,255,255,.12)", hover="rgba(255,255,255,.17)",
-                     seg_on="rgba(255,255,255,.24)", track="rgba(255,255,255,.12)", line="rgba(255,255,255,.09)")
+            C.update(bg=a.format(".80"), side=a.format(".72"), player=a.format(".82"), muted="#c2c2c8")
+        if mode == "light":
+            C.update(fill="rgba(0,0,0,.06)", fill2="rgba(0,0,0,.09)", hover="rgba(0,0,0,.12)",
+                     seg_on="rgba(255,255,255,.85)", track="rgba(0,0,0,.10)", line="rgba(0,0,0,.10)")
+        else:
+            C.update(fill="rgba(255,255,255,.08)", fill2="rgba(255,255,255,.13)", hover="rgba(255,255,255,.18)",
+                     seg_on="rgba(255,255,255,.28)", track="rgba(255,255,255,.14)", line="rgba(255,255,255,.12)")
     ACCENT = ACCENTS[accent]
     TEXT, MUTED, SIDEBAR, FILL, LINE = C["text"], C["muted"], C["side"], C["fill"], C["line"]
 
@@ -97,16 +101,26 @@ def style_window(win):
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark), 4)
         corner = ctypes.c_int(2)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(corner), 4)
-        if STATE["glass"]:
-            class MARGINS(ctypes.Structure):
-                _fields_ = [("l", ctypes.c_int), ("r", ctypes.c_int), ("t", ctypes.c_int), ("b", ctypes.c_int)]
-            ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(MARGINS(-1, -1, -1, -1)))
-            kind = ctypes.c_int(3)
-        else:
-            kind = ctypes.c_int(1)
+        kind = ctypes.c_int(1)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 38, ctypes.byref(kind), 4)
+        _accent_blur(hwnd, STATE["glass"])
     except Exception:
         pass
+
+
+def _accent_blur(hwnd, on):
+    # Blur behind the window that stays on even when the window is not focused
+    import ctypes
+
+    class ACCENT(ctypes.Structure):
+        _fields_ = [("state", ctypes.c_int), ("flags", ctypes.c_int), ("color", ctypes.c_uint), ("anim", ctypes.c_int)]
+
+    class DATA(ctypes.Structure):
+        _fields_ = [("attr", ctypes.c_int), ("data", ctypes.c_void_p), ("size", ctypes.c_size_t)]
+
+    accent = ACCENT(3 if on else 0, 0, 0, 0)
+    data = DATA(19, ctypes.cast(ctypes.byref(accent), ctypes.c_void_p), ctypes.sizeof(accent))
+    ctypes.windll.user32.SetWindowCompositionAttribute(hwnd, ctypes.byref(data))
 
 
 with open(os.path.join(core.BASE, "data", "theme.json"), encoding="utf-8") as _f:
@@ -161,6 +175,7 @@ ICONS = {
     "search": '<circle cx="11" cy="11" r="6.5" fill="none" stroke="{c}" stroke-width="2.2"/><path d="M20 20l-4-4" stroke="{c}" stroke-width="2.2" stroke-linecap="round"/>',
     "lock": '<rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="{c}" stroke-width="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4" fill="none" stroke="{c}" stroke-width="2"/>',
     "check": '<path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="{c}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+    "bell": '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z" fill="none" stroke="{c}" stroke-width="2" stroke-linejoin="round"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0" fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round"/>',
 }
 
 
@@ -202,6 +217,62 @@ def _ui_icons():
     return out
 
 
+def glass_dialog(dlg):
+    # Translucency must be set before the native window exists; the stylesheet picks the color per theme
+    dlg.setProperty("glass", True)
+    dlg.setAttribute(Qt.WA_TranslucentBackground, True)
+
+
+def dialog_bg():
+    if STATE["glass"]:
+        return qcolor("rgba(250,250,252,.72)" if STATE["mode"] == "light" else "rgba(30,30,32,.74)")
+    return QColor(PALETTES[STATE["mode"]]["bg"])
+
+
+def paint_dialog_bg(dlg):
+    p = QPainter(dlg)
+    p.setCompositionMode(QPainter.CompositionMode_Source)
+    p.fillRect(dlg.rect(), dialog_bg())
+    p.end()
+
+
+def style_calendar(cal):
+    """Date-picker calendars: app language, weeks from Monday, theme colours for every day (weekends and the
+    day-name row included, which Qt otherwise paints red / on white), and today marked in the accent colour."""
+    from PySide6.QtCore import QDate, QLocale
+    from PySide6.QtGui import QFont, QTextCharFormat
+    from PySide6.QtWidgets import QCalendarWidget
+    from remindme.ui.i18n import locale_name
+    pal = PALETTES[STATE["mode"]]
+    cal.setLocale(QLocale(locale_name()))
+    cal.setFirstDayOfWeek(Qt.Monday)
+    cal.setVerticalHeaderFormat(QCalendarWidget.NoVerticalHeader)
+    cal.setHorizontalHeaderFormat(QCalendarWidget.ShortDayNames)
+    cal.setGridVisible(False)
+    day = QTextCharFormat()
+    day.setForeground(QColor(pal["text"]))
+    for d in (Qt.Monday, Qt.Tuesday, Qt.Wednesday, Qt.Thursday, Qt.Friday, Qt.Saturday, Qt.Sunday):
+        cal.setWeekdayTextFormat(d, day)
+    head = QTextCharFormat()
+    head.setForeground(QColor(pal["muted"]))
+    head.setBackground(QColor(pal["input"]))
+    head.setFontWeight(QFont.DemiBold)
+    cal.setHeaderTextFormat(head)
+    today = QTextCharFormat()
+    today.setForeground(QColor(ACCENT))
+    today.setFontWeight(QFont.Bold)
+    cal.setDateTextFormat(QDate(), QTextCharFormat())
+    cal.setDateTextFormat(QDate.currentDate(), today)
+    cal.setMinimumSize(300, 260)
+
+
+def style_date_pickers(root):
+    from PySide6.QtWidgets import QDateTimeEdit
+    for w in root.findChildren(QDateTimeEdit):
+        if w.calendarPopup() and w.calendarWidget() is not None:
+            style_calendar(w.calendarWidget())
+
+
 def round_popups(app):
     from PySide6.QtCore import QEvent, QObject
     from PySide6.QtWidgets import QComboBox, QDialog, QMenu, QMessageBox, QStyledItemDelegate
@@ -220,6 +291,8 @@ def round_popups(app):
                         ctypes.windll.dwmapi.DwmSetWindowAttribute(int(obj.winId()), 33, ctypes.byref(v), 4)
                     except Exception:
                         pass
+                elif obj.property("glass"):
+                    style_window(obj)
                 elif isinstance(obj, (QDialog, QMessageBox)) or obj.metaObject().className() == "QFileDialog":
                     dark_title_bar(obj)
             return False
@@ -233,10 +306,15 @@ def style():
     pal = PALETTES[STATE['mode']]
     fld, fld_h = c['fill'], c['fill2']
     edge = "transparent"
+    inp = pal['input']
+    split = c['border']
+    if STATE["glass"]:
+        split = "rgba(0,0,0,.18)" if STATE["mode"] == "light" else "rgba(255,255,255,.16)"
     if STATE["glass"]:
         light = STATE["mode"] == "light"
-        fld = "rgba(255,255,255,.62)" if light else "rgba(255,255,255,.08)"
-        fld_h = "rgba(255,255,255,.82)" if light else "rgba(255,255,255,.13)"
+        fld = "rgba(255,255,255,.30)" if light else "rgba(255,255,255,.08)"
+        fld_h = "rgba(255,255,255,.42)" if light else "rgba(255,255,255,.13)"
+        inp = "rgba(255,255,255,.50)" if light else "rgba(255,255,255,.12)"
         edge = "rgba(0,0,0,.10)" if light else "rgba(255,255,255,.12)"
     ic = _ui_icons()
     down, up, check = ic["down"], ic["up"], ic["check"]
@@ -244,22 +322,29 @@ def style():
     solid = ""
     if STATE["glass"]:
         solid = f"""
+QDialog {{ background: {pal['bg']}; }}
+QDialog[glass="true"] {{ background: transparent; }}
+QDialog QStackedWidget {{ background: transparent; }}
+QDialog QLineEdit, QDialog QComboBox, QDialog QDateTimeEdit, QDialog QSpinBox, QDialog QDoubleSpinBox,
+QDialog QPlainTextEdit, QDialog QTextEdit {{ background: {pal['fill']}; border: 1px solid {pal['line']}; }}
+QDialog QLineEdit:hover, QDialog QComboBox:hover, QDialog QDateTimeEdit:hover, QDialog QSpinBox:hover,
+QDialog QDoubleSpinBox:hover {{ background: {pal['fill2']}; }}
+QDialog QLineEdit:focus, QDialog QComboBox:focus, QDialog QPlainTextEdit:focus, QDialog QTextEdit:focus,
+QDialog QSpinBox:focus, QDialog QDoubleSpinBox:focus, QDialog QDateTimeEdit:focus {{ border-color: {a}; background: {pal['input']}; }}
 QDialog QPushButton#plain {{ background: {pal['fill2']}; }}
 QDialog QPushButton#plain:hover {{ background: {pal['hover']}; }}
 QDialog #segbox {{ background: {pal['fill2']}; }}
 QDialog QPushButton#seg:checked {{ background: {pal['seg_on']}; }}
-QDialog QLineEdit, QDialog QComboBox, QDialog QDateTimeEdit, QDialog QSpinBox, QDialog QDoubleSpinBox,
-QDialog QPlainTextEdit, QDialog QTextEdit {{ background: {pal['fill']}; border-color: transparent; }}
-QDialog QLineEdit:focus, QDialog QComboBox:focus, QDialog QPlainTextEdit:focus, QDialog QTextEdit:focus,
-QDialog QSpinBox:focus, QDialog QDoubleSpinBox:focus, QDialog QDateTimeEdit:focus {{ border-color: {a}; background: {pal['input']}; }}
+QDialog QCheckBox::indicator {{ background: {pal['input']}; }}
+QDialog QCheckBox::indicator:checked {{ background: {a}; }}
 QDialog #card {{ background: {pal['fill']}; }}
-QDialogButtonBox QPushButton, QMessageBox QPushButton {{ background: {pal['fill2']}; }}
-QDialogButtonBox QPushButton:default, QMessageBox QPushButton:default {{ background: {a}; color: white; }}
+QMessageBox QPushButton {{ background: {pal['fill2']}; }}
+QMessageBox QPushButton:default {{ background: {a}; color: white; }}
 """
     return solid_wrap(f"""
 * {{ font-family: "Segoe UI Variable Text", "Segoe UI"; color: {c['text']}; }}
-QMainWindow {{ background: {c['bg']}; }}
-#content {{ background: {c['bg']}; }}
+QMainWindow {{ background: {'transparent' if STATE['glass'] else c['bg']}; }}
+#content {{ background: {'transparent' if STATE['glass'] else c['bg']}; }}
 #sidebar {{ background: {c['side']}; border-right: 1px solid {c['line']}; }}
 #brand {{ font-size: 16px; font-weight: 700; }}
 #search {{ background: {c['fill2']}; border: none; border-radius: 8px; padding: 7px 10px; font-size: 13px; }}
@@ -304,7 +389,7 @@ QLineEdit, QComboBox, QDateTimeEdit, QDateEdit, QTimeEdit, QSpinBox, QDoubleSpin
   selection-background-color: {a}; selection-color: white; }}
 QLineEdit:hover, QComboBox:hover, QDateTimeEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover {{ background: {fld_h}; }}
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus, QDateTimeEdit:focus, QSpinBox:focus,
-QDoubleSpinBox:focus {{ border-color: {a}; background: {pal['input']}; }}
+QDoubleSpinBox:focus {{ border-color: {a}; background: {inp}; }}
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QDateTimeEdit:disabled {{ color: {c['muted']}; }}
 QComboBox {{ padding-right: 30px; }}
 QComboBox::drop-down, QDateTimeEdit::drop-down {{
@@ -326,17 +411,24 @@ QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{ backgr
 QAbstractSpinBox::up-arrow {{ image: url("{up}"); width: 10px; height: 10px; }}
 QAbstractSpinBox::down-arrow {{ image: url("{down}"); width: 10px; height: 10px; }}
 QDateTimeEdit[calendarPopup="true"] {{ padding-right: 30px; }}
-QCalendarWidget QWidget#qt_calendar_navigationbar {{ background: {pal['input']}; padding: 4px; }}
+QCalendarWidget {{ background: {pal['input']}; }}
+QCalendarWidget QWidget {{ alternate-background-color: {pal['input']}; }}
+QCalendarWidget QWidget#qt_calendar_navigationbar {{ background: {pal['input']}; padding: 6px 6px 2px 6px; }}
 QCalendarWidget QToolButton {{ background: transparent; border: none; border-radius: 8px; padding: 5px 10px;
-  font-weight: 600; font-size: 13px; color: {c['text']}; }}
-QCalendarWidget QToolButton:hover {{ background: {c['fill2']}; }}
+  font-weight: 600; font-size: 13px; color: {pal['text']}; }}
+QCalendarWidget QToolButton:hover {{ background: {pal['fill2']}; }}
 QCalendarWidget QToolButton::menu-indicator {{ image: none; width: 0; }}
-QCalendarWidget QAbstractItemView {{ background: {pal['input']}; border: none; outline: 0;
+QCalendarWidget QAbstractItemView {{ background: {pal['input']}; color: {pal['text']}; border: none; outline: 0;
   selection-background-color: {a}; selection-color: white; font-size: 13px; }}
-QCalendarWidget QSpinBox {{ padding: 3px 26px 3px 8px; }}
-QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 9px; border: 1.5px solid {c['border']}; background: {pal['input']}; }}
+QCalendarWidget QAbstractItemView:disabled {{ color: {pal['muted']}; }}
+QCalendarWidget QSpinBox {{ padding: 3px 26px 3px 8px; background: {pal['fill']}; color: {pal['text']}; }}
+QCalendarWidget QMenu {{ background: {pal['input']}; }}
+QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 9px; border: 1.5px solid {c['border']}; background: {inp}; }}
 QCheckBox::indicator:hover {{ border-color: {a}; }}
 QCheckBox::indicator:checked {{ background: {a}; border-color: {a}; image: url("{check}"); }}
+QListWidget::indicator {{ width: 18px; height: 18px; border-radius: 9px; border: 1.5px solid {c['border']}; background: {inp}; }}
+QListWidget::indicator:hover {{ border-color: {a}; }}
+QListWidget::indicator:checked {{ background: {a}; border-color: {a}; image: url("{check}"); }}
 QRadioButton {{ font-size: 13px; }}
 QRadioButton::indicator {{ width: 18px; height: 18px; border-radius: 9px; border: 1.5px solid {c['border']}; background: {pal['input']}; }}
 QRadioButton::indicator:checked {{ border: 5px solid {a}; background: white; }}
@@ -354,16 +446,30 @@ QMenu::item {{ padding: 7px 22px 7px 12px; border-radius: 7px; font-size: 13px; 
 QMenu::item:selected {{ background: {c['fill2']}; }}
 QMenu::item:disabled {{ color: {c['muted']}; }}
 QMenu::separator {{ height: 1px; background: {c['line']}; margin: 5px 8px; }}
-QListWidget {{ background: {pal['input']}; border: 1px solid {c['line']}; border-radius: 10px; padding: 4px; outline: 0; }}
+QListWidget {{ background: {inp}; border: 1px solid {c['line']}; border-radius: 10px; padding: 4px; outline: 0; }}
+QTreeWidget#folders {{ background: {c['fill']}; border: none; border-radius: 12px; padding: 6px; outline: 0; font-size: 13px;
+  show-decoration-selected: 0; selection-background-color: transparent; }}
+QTreeWidget#folders::item {{ padding: 5px 4px; border-radius: 7px; }}
+QTreeWidget#folders::item:hover {{ background: {c['fill2']}; }}
+QTreeWidget#folders::item:selected {{ background: {a}; color: white; }}
+QTreeWidget#folders::branch, QTreeWidget#folders::branch:selected, QTreeWidget#folders::branch:hover {{ background: transparent; border: none; }}
 QListWidget::item {{ padding: 5px 8px; border-radius: 7px; }}
 QListWidget::item:hover {{ background: {c['fill']}; }}
 QListWidget::item:selected {{ background: {c['fill2']}; color: {c['text']}; }}
-QTableWidget {{ background: {PALETTES[STATE['mode']]['input']}; gridline-color: {c['line']}; }}
+QTableWidget {{ background: {inp}; gridline-color: {c['line']}; }}
 QHeaderView::section {{ background: {c['fill']}; border: none; padding: 4px; }}
+QSplitter::handle {{ background: {split}; }}
+QSplitter::handle:horizontal {{ width: 1px; }}
+QSplitter::handle:vertical {{ height: 1px; }}
+QSplitter::handle:hover, QSplitter::handle:pressed {{ background: {a}; }}
 QToolTip {{ background: #1d1d1f; color: white; border: none; padding: 5px 8px; border-radius: 6px; }}
 QScrollBar:vertical {{ width: 8px; background: transparent; }}
 QScrollBar::handle:vertical {{ background: {c['border']}; border-radius: 4px; min-height: 30px; }}
-QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+QScrollBar:horizontal {{ height: 8px; background: transparent; }}
+QScrollBar::handle:horizontal {{ background: {c['border']}; border-radius: 4px; min-width: 30px; }}
+QScrollBar::handle:hover {{ background: {c['muted']}; }}
 """, solid)
 
 

@@ -1,11 +1,11 @@
 RemindMe
-Copyright (c) 2026 0x73. All rights reserved.
-Telif Hakkı (c) 2026 0x73. Tüm hakları saklıdır.
+Copyright (c) 2026 0x69736D61696C. All rights reserved.
+Telif Hakkı (c) 2026 0x69736D61696C. Tüm hakları saklıdır.
 
-This software, including its name, design, source code and content, was designed and developed by 0x73.
+This software, including its name, design, source code and content, was designed and developed by 0x69736D61696C.
 Copying, modifying, selling or distributing this software, in whole or in part, without the written permission
 of the developer is prohibited.
 
-Bu yazılım; adı, tasarımı, kaynak kodu ve içeriğiyle birlikte 0x73 tarafından tasarlanıp geliştirilmiştir.
+Bu yazılım; adı, tasarımı, kaynak kodu ve içeriğiyle birlikte 0x69736D61696C tarafından tasarlanıp geliştirilmiştir.
 Yazılımın tamamının ya da bir bölümünün geliştiricinin yazılı izni olmadan kopyalanması, değiştirilmesi,
 satılması veya dağıtılması yasaktır.

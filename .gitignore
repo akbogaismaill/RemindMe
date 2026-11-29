@@ -1,7 +1,15 @@
+# Python
 __pycache__/
 *.pyc
+
+# User data created when the app runs (never commit)
 data.db
 data.db-*
 backups/
 cache/
+logs/
 lock-bg.*
+
+# Build output (RemindMe.spec is kept: it is needed to build the exe)
+build/
+dist/

@@ -18,10 +18,11 @@ import winreg
 from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 
-from remindme.services import calendar_import, firefox, lock_screen
+from remindme.services import browsers, calendar_import, firefox, lock_screen
 from remindme import i18n
 
-BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FROZEN = getattr(sys, "frozen", False)
+BASE = os.path.dirname(sys.executable) if FROZEN else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH = os.environ.get("RM_DB") or os.path.join(BASE, "data.db")
 ASSETS = os.path.join(BASE, "assets")
 LOCALES = os.path.join(BASE, "locales")
@@ -32,7 +33,7 @@ POLL = 3
 IDLE_LIMIT = 300
 APP_TITLE = "RemindMe"
 APP_VERSION = "1.0"
-APP_AUTHOR = "0x73"
+APP_AUTHOR = "0x69736D61696C"
 APP_YEAR = "2026"
 MEDIA_HINT = re.compile(r"youtube|udemy|coursera|khan|btk|vlc|mpv|potplayer|netflix|media player|filmler", re.I)
 STUDY_EXT = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".wmv", ".flv", ".mp3",
@@ -51,8 +52,9 @@ REMIND_DAYS = (7, 3, 1, 0)
 STARTUP_BAT = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup\RemindMe.bat")
 PYTHONW = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
 APP_ENTRY = os.path.join(BASE, "app.py")
-if not os.path.exists(PYTHONW):
+if FROZEN or not os.path.exists(PYTHONW):
     PYTHONW = sys.executable
+LAUNCH = [sys.executable] if FROZEN else [PYTHONW, APP_ENTRY]
 
 lock = threading.RLock()
 conn = None
@@ -124,6 +126,8 @@ def init_db():
     run("""CREATE TABLE IF NOT EXISTS fx_sessions(id INTEGER PRIMARY KEY, ts REAL, tabs INTEGER, windows TEXT)""")
     run("""CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, item_id INTEGER, title TEXT DEFAULT '',
            body TEXT DEFAULT '', created REAL, updated REAL)""")
+    run("""CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY, at REAL NOT NULL, note TEXT DEFAULT '',
+           done INTEGER DEFAULT 0, created REAL)""")
     run("UPDATE items SET sync='' WHERE sync='loading'")
     if not get_setting("lock_hash", ""):
         set_setting("lock_hash", lock_screen.make_hash(DEFAULT_LOCK_PASSWORD))
@@ -208,6 +212,8 @@ def foreground_window():
     user32.GetWindowTextW(h, buf, n + 1)
     pid = wt.DWORD()
     user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+    if pid.value == os.getpid():
+        return "RemindMe.exe", APP_TITLE
     proc = ""
     hp = kernel32.OpenProcess(0x1000, False, pid.value)
     if hp:
@@ -353,12 +359,12 @@ def tracker():
     while True:
         try:
             ensure_snap()
-            if get_setting("tracking", "1") == "1" and not LOCK["locked"]:
+            if get_setting("tracking", "0") == "1" and not LOCK["locked"]:
                 w = foreground_window()
                 now = time.time()
                 if w and w[1].strip():
                     proc, title = w
-                    skip = (APP_TITLE in title or title in ("Program Manager", "Task Switching", "Görev Değiştirme")
+                    skip = (title == APP_TITLE or title in ("Program Manager", "Task Switching", "Görev Değiştirme")
                             or is_excluded(proc, title))
                     if not skip:
                         iid, part = match(title)
@@ -395,14 +401,41 @@ def fetch_youtube(url):
         lid = info.get("id")
     else:
         entries, lid = [info], None
+    # any site yt-dlp can read works (YouTube, Vimeo, Dailymotion, SoundCloud…); YouTube keeps its playlist-aware links
+    youtube = "youtube" in (info.get("extractor_key") or info.get("extractor") or "").lower() or is_youtube(url)
+    if not youtube:
+        # outside YouTube the quick listing often has no title or length; ask for each video's details (this runs in
+        # the background while the course is added)
+        with yt_dlp.YoutubeDL({"quiet": True, "skip_download": True, "no_warnings": True}) as y:
+            for e in entries[:300]:
+                if e.get("title") or not e.get("url"):
+                    continue
+                try:
+                    full = y.extract_info(e["url"], download=False, process=False)
+                    e["title"] = full.get("title")
+                    e["duration"] = e.get("duration") or full.get("duration")
+                except Exception:
+                    pass
+                if not e.get("title"):
+                    slug = urlparse(e["url"]).path.rstrip("/").rsplit("/", 1)[-1]
+                    e["title"] = re.sub(r"[-_]+", " ", slug).strip().capitalize() or e.get("id")
     parts = []
     for e in entries:
         t = e.get("title") or ""
         if not e.get("id") or not t.strip() or t in ("[Private video]", "[Deleted video]", "[Unavailable video]"):
             continue
-        u = f"https://www.youtube.com/watch?v={e['id']}" + (f"&list={lid}" if lid else "")
+        if youtube:
+            u = f"https://www.youtube.com/watch?v={e['id']}" + (f"&list={lid}" if lid else "")
+        else:
+            u = e.get("webpage_url") or e.get("url") or url
         parts.append({"title": t, "ext_id": e["id"], "url": u, "duration": e.get("duration"), "study": 1, "folder": "", "mtime": None})
-    return info.get("title") or "YouTube", parts
+    if not parts:
+        raise ValueError("No videos found at this link")
+    return info.get("title") or T("Playlist"), parts
+
+
+def is_youtube(url):
+    return bool(re.search(r"(^|//|\.)(youtube\.com|youtu\.be)/", url or "", re.I))
 
 
 def natural_key(s):
@@ -512,7 +545,8 @@ def enrich(it):
         it["last_part"], it["next_part"] = lp, nxt
         if it["source"] == "youtube":
             first = q1("SELECT ext_id FROM parts WHERE item_id=? ORDER BY idx LIMIT 1", (iid,))
-            it["cover"] = (nxt or lp or first or {}).get("ext_id")
+            # cover thumbnails come from YouTube's image server, so only YouTube lists get one
+            it["cover"] = (nxt or lp or first or {}).get("ext_id") if is_youtube(it.get("source_url")) else None
         else:
             pdf = q1("""SELECT id FROM parts WHERE item_id=? AND hidden=0 AND lower(ext_id) LIKE '%.pdf'
                         ORDER BY (id=?) DESC, idx LIMIT 1""", (iid, (nxt or {}).get("id", -1)))
@@ -592,6 +626,23 @@ def activity(day=None, item_id=None, limit=400):
         r["clean"] = clean_title(r["title"])
         apps[r["process"]] = apps.get(r["process"], 0) + r["end"] - r["start"]
     return {"rows": rows, "apps": sorted(apps.items(), key=lambda x: -x[1])}
+
+
+def week_usage(days=7):
+    """Tracked time per day for the last `days` days: [(date, total seconds, seconds on courses), ...]."""
+    t_end = today_start() + 86400
+    t0 = t_end - days * 86400
+    out = [[datetime.fromtimestamp(t0 + i * 86400).date(), 0.0, 0.0] for i in range(days)]
+    for r in q("SELECT start, end, item_id FROM activity WHERE end>=? AND start<? AND end-start>=5", (t0, t_end)):
+        s, e = max(r["start"], t0), min(r["end"], t_end)
+        while s < e:
+            i = int((s - t0) // 86400)
+            cut = min(e, t0 + (i + 1) * 86400)
+            out[i][1] += cut - s
+            if r["item_id"]:
+                out[i][2] += cut - s
+            s = cut
+    return [tuple(x) for x in out]
 
 
 def search(s):
@@ -818,18 +869,20 @@ def register_app_id():
 
 
 def ensure_desktop_shortcut():
-    if get_setting("desktop_shortcut", "") == "1":
+    # Only the built RemindMe.exe makes the shortcut. Running app.py from source has its own data file, and it
+    # must never point the desktop shortcut away from the installed exe.
+    if not FROZEN or get_setting("desktop_shortcut", "") == "1":
         return
     icon = os.path.join(ASSETS, "app-icon.ico")
     if not os.path.isfile(icon):
         icon = ICON_PATH
     ps = ("$d=[Environment]::GetFolderPath('Desktop');"
           "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d ($env:RM_NAME + '.lnk')));"
-          "$s.TargetPath=$env:RM_EXE; $s.Arguments='\"' + $env:RM_ENTRY + '\"';"
+          "$s.TargetPath=$env:RM_EXE; $s.Arguments=$env:RM_ARGS;"
           "$s.WorkingDirectory=$env:RM_BASE; $s.IconLocation=$env:RM_ICON; $s.Description=$env:RM_NAME; $s.Save()")
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, timeout=30,
-                           env={**os.environ, "RM_NAME": APP_TITLE, "RM_EXE": PYTHONW, "RM_ENTRY": APP_ENTRY,
+                           env={**os.environ, "RM_NAME": APP_TITLE, "RM_EXE": PYTHONW, "RM_ARGS": "" if FROZEN else f'"{APP_ENTRY}"',
                                 "RM_BASE": BASE, "RM_ICON": icon}, creationflags=0x08000000)
         if r.returncode == 0:
             set_setting("desktop_shortcut", "1")
@@ -1024,8 +1077,7 @@ def fx_watcher():
             time.sleep(max(0, 25 - (time.time() - boot)))
             if not firefox.firefox_running():
                 n = fx_open(last["windows"])
-                notify(T("Firefox tabs restored"),
-                       T("{n} tabs that were open before shutdown", n=n))
+                notify(T("Browser tabs restored"), T("The tabs that were open before the shutdown were reopened."))
             else:
                 FX["fresh"] = boot
     except Exception as e:
@@ -1054,8 +1106,7 @@ def fx_watcher():
                         if (time.time() > FX["quiet_until"] and get_setting("fx_reopen", "1") == "1" and n <= 1
                                 and last and len(fx_urls(last.get("windows"))) > 1):
                             fx_open(last["windows"], into_running=True)
-                            notify(T("Firefox tabs restored"),
-                                   T("{n} tabs from your last session", n=len(fx_urls(last['windows']))))
+                            notify(T("Browser tabs restored"), T("The tabs from your last session were reopened."))
                             wins = []
                     if n and wins:
                         set_setting("fx_last", json.dumps({"ts": time.time(), "windows": wins}, ensure_ascii=False))
@@ -1088,7 +1139,7 @@ def lock_spawn():
     p = LOCK["proc"]
     if p and p.poll() is None:
         return
-    LOCK["proc"] = subprocess.Popen([PYTHONW, APP_ENTRY, "--lock"], cwd=BASE,
+    LOCK["proc"] = subprocess.Popen(LAUNCH + ["--lock"], cwd=BASE,
                                     creationflags=0x08000000)
 
 
@@ -1205,7 +1256,7 @@ def scheduler():
 
 
 def settings_get():
-    return {"tracking": get_setting("tracking", "1") == "1", "ignore": get_setting("ignore", ""),
+    return {"tracking": get_setting("tracking", "0") == "1", "ignore": get_setting("ignore", ""),
             "autostart": os.path.exists(STARTUP_BAT), "db": DB_PATH,
             "courses_dir": get_setting("courses_dir", DEFAULT_COURSES),
             "notify": get_setting("notify", "1") == "1",
@@ -1235,7 +1286,7 @@ def settings_set(d):
     if "autostart" in d:
         if d["autostart"]:
             with open(STARTUP_BAT, "w", encoding="utf-8") as f:
-                f.write(f'@echo off\r\nstart "" "{PYTHONW}" "{APP_ENTRY}" --tray\r\n')
+                f.write('@echo off\r\nstart "" ' + " ".join(f'"{a}"' for a in LAUNCH) + ' --tray\r\n')
         elif os.path.exists(STARTUP_BAT):
             os.remove(STARTUP_BAT)
     return settings_get()
@@ -1293,11 +1344,127 @@ def mmss(sec):
     return f"{sec // 60}:{sec % 60:02d}"
 
 
+def reminder_add(at, note):
+    note = (note or "").strip()
+    if not note:
+        raise ValueError(T("Write what you want to be reminded of"))
+    if at <= time.time() - 60:
+        raise ValueError(T("Pick a time in the future"))
+    return run("INSERT INTO reminders(at,note,done,created) VALUES(?,?,0,?)", (float(at), note, time.time()))
+
+
+def reminders_list(limit_done=10):
+    upcoming = q("SELECT * FROM reminders WHERE done=0 ORDER BY at")
+    past = q("SELECT * FROM reminders WHERE done=1 ORDER BY at DESC LIMIT ?", (limit_done,))
+    return upcoming, past
+
+
+def reminder_delete(rid):
+    run("DELETE FROM reminders WHERE id=?", (rid,))
+
+
+def reminder_checker():
+    """Shows a Windows notification when a reminder's time comes. Runs every 15 seconds."""
+    while True:
+        try:
+            for r in q("SELECT * FROM reminders WHERE done=0 AND at<=?", (time.time(),)):
+                run("UPDATE reminders SET done=1 WHERE id=?", (r["id"],))
+                when = datetime.fromtimestamp(r["at"]).strftime("%d.%m.%Y %H:%M")
+                notify(T("Reminder") + " \u00b7 " + when, r["note"])
+        except Exception as e:
+            print("reminders:", e, file=sys.stderr)
+        time.sleep(15)
+
+
+def trim_memory():
+    """Frees what Python no longer uses and hands the idle part of the working set back to Windows.
+    Called when the window goes to the tray or the taskbar; pages come back on demand when it is used again."""
+    import gc
+    gc.collect()
+    try:
+        # -1 is the "current process" pseudo-handle; passing it as a HANDLE avoids changing shared ctypes prototypes
+        ctypes.windll.psapi.EmptyWorkingSet(wt.HANDLE(-1))
+    except Exception as e:
+        print("trim:", e, file=sys.stderr)
+
+
+BROWSER = {"prev_alive": 0.0}
+
+
+def browsers_seen():
+    try:
+        return json.loads(get_setting("browsers_seen", "{}") or "{}")
+    except ValueError:
+        return {}
+
+
+def browser_watcher():
+    """Remembers which browsers are open (every 15 s, together with a "RemindMe was alive" time). After the computer
+    starts again, the browsers that were still open when it went down are reopened with their last session.
+    Firefox is restored by fx_watcher from the tabs RemindMe saved itself."""
+    time.sleep(8)
+    try:
+        boot, prev = boot_time(), BROWSER["prev_alive"]
+        if (get_setting("fx_boot", "1") == "1" and prev and prev < boot and time.time() - boot < APPS_BOOT_WINDOW
+                and abs(float(get_setting("browsers_restored_boot", "0") or 0) - boot) > 120):
+            set_setting("browsers_restored_boot", boot)
+            was_open = {exe: v for exe, v in browsers_seen().items() if v.get("ts", 0) >= prev - 60}
+            if was_open:
+                time.sleep(max(0, 25 - (time.time() - boot)))
+                now_open = browsers.open_browsers()
+                opened = 0
+                for exe, v in was_open.items():
+                    if exe in now_open or not os.path.isfile(v.get("path") or ""):
+                        continue
+                    try:
+                        browsers.restore(v["path"])
+                        opened += 1
+                        time.sleep(2)
+                    except Exception as e:
+                        print("browser restore:", exe, e, file=sys.stderr)
+                if opened:
+                    notify(T("Browser tabs restored"), T("The tabs that were open before the shutdown were reopened."))
+                    BROWSER["quiet_until"] = time.time() + 90
+    except Exception as e:
+        print("browser boot:", e, file=sys.stderr)
+    was_open, fresh, tick = None, {}, 0
+    while True:
+        try:
+            now = time.time()
+            wins = browsers.open_windows()
+            if tick % 3 == 0:
+                set_setting("alive_ts", now)
+                seen = browsers_seen()
+                for exe, v in wins.items():
+                    seen[exe] = {"path": v["path"], "ts": now}
+                set_setting("browsers_seen", json.dumps(seen))
+            # a browser that was closed and opened again with one empty new-tab window gets its last session back
+            if was_open is not None:
+                for exe in set(wins) - was_open:
+                    fresh[exe] = now
+            for exe, since in list(fresh.items()):
+                if exe not in wins or now - since > 20:
+                    fresh.pop(exe, None)
+                    continue
+                if (browsers.opened_empty(wins[exe]["titles"]) and get_setting("fx_reopen", "1") == "1"
+                        and now > BROWSER.get("quiet_until", 0)):
+                    fresh.pop(exe, None)
+                    browsers.restore(wins[exe]["path"])
+                    notify(T("Browser tabs restored"), T("The tabs from your last session were reopened."))
+            was_open = set(wins)
+        except Exception as e:
+            print("browsers:", e, file=sys.stderr)
+        tick += 1
+        time.sleep(5)
+
+
 def start_services():
     init_db()
+    BROWSER["prev_alive"] = float(get_setting("alive_ts", "0") or 0)
     register_app_id()
     threading.Thread(target=ensure_desktop_shortcut, daemon=True).start()
-    for target in (tracker, importer, scheduler, fx_watcher, lock_guard, lock_hotkey, resume_apps_on_boot):
+    for target in (tracker, importer, scheduler, fx_watcher, browser_watcher, lock_guard, lock_hotkey, resume_apps_on_boot,
+                   reminder_checker):
         threading.Thread(target=target, daemon=True).start()
 
 
@@ -1797,7 +1964,7 @@ def resume_apps_on_boot():
         time.sleep(max(0, 20 - (time.time() - boot)))
         opened = []
         for a in resume_apps():
-            if a.get("exe") == "firefox.exe" and get_setting("fx_boot", "1") == "1":
+            if (a.get("exe") == "firefox.exe" or browsers.is_browser(a.get("exe"))) and get_setting("fx_boot", "1") == "1":
                 continue
             if process_running(a.get("exe")):
                 continue

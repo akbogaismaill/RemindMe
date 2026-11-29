@@ -1,13 +1,14 @@
 import os
 from datetime import date, datetime, timedelta
 
-from PySide6.QtCore import QLocale, Qt, QTimer
+from PySide6.QtCore import QLocale, QSize, Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QGridLayout, QLabel, QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QListWidget,
-                               QListWidgetItem, QMenu, QPlainTextEdit, QSplitter, QVBoxLayout, QWidget)
+                               QListWidgetItem, QMenu, QPlainTextEdit, QSplitter, QTreeWidget, QTreeWidgetItem,
+                               QVBoxLayout, QWidget)
 
 from remindme import core
-from remindme.ui import theme
+from remindme.ui import file_icons, theme
 from remindme.ui.dialogs import (CourseDialog, EventDialog, LogDialog, PasteDialog, ReviewDialog, ask, error)
 from remindme.ui.i18n import duration, locale_name, num, pct, t, tn, unit
 from remindme.ui.pages.general import Page, in_days, where_text
@@ -42,12 +43,109 @@ def fmt_ts(ts, fmt="d MMM HH:mm"):
     return QLocale(locale_name()).toString(QDateTime.fromSecsSinceEpoch(int(ts)), fmt)
 
 
+FILE_TYPES = [
+    ("video", "Videos", {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg", ".ts"}),
+    ("pdf", "PDFs", {".pdf"}),
+    ("slides", "Slides", {".ppt", ".pptx", ".odp", ".key"}),
+    ("docs", "Documents", {".doc", ".docx", ".odt", ".rtf", ".txt", ".md", ".epub", ".djvu"}),
+    ("audio", "Audio", {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"}),
+    ("images", "Images", {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}),
+    ("sheets", "Spreadsheets", {".xls", ".xlsx", ".ods", ".csv"}),
+    ("archives", "Archives", {".zip", ".rar", ".7z"}),
+    ("code", "Code", {".py", ".ipynb", ".c", ".cpp", ".h", ".java", ".js", ".html", ".css", ".m", ".r", ".sql"}),
+]
+
+
+def file_type(name):
+    ext = os.path.splitext(name or "")[1].lower()
+    for key, _, exts in FILE_TYPES:
+        if ext in exts:
+            return key
+    return "other"
+
+
+def type_name(key):
+    return t(next((n for k, n, _ in FILE_TYPES if k == key), "Other files"))
+
+
+TYPE_LABEL = {"video": "Video", "pdf": "PDF document", "slides": "Presentation", "docs": "Document", "audio": "Audio file",
+              "images": "Image", "sheets": "Spreadsheet", "archives": "Archive", "code": "Code file", "other": "File"}
+COL_TYPE, COL_SIZE, COL_DATE = 130, 72, 118
+
+
+def pixlabel(pm, width=22):
+    lab = QLabel()
+    lab.setPixmap(pm)
+    lab.setFixedWidth(width)
+    lab.setAlignment(Qt.AlignCenter)
+    lab.setStyleSheet("background:transparent")
+    return lab
+
+
+class ElideLabel(QLabel):
+    def __init__(self, text, kind=None):
+        super().__init__()
+        if kind:
+            self.setObjectName(kind)
+        self.full = text
+        self.setToolTip(text)
+        self.setMinimumWidth(20)
+        from PySide6.QtWidgets import QSizePolicy
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.setText(self.fontMetrics().elidedText(self.full, Qt.ElideMiddle, max(10, self.width())))
+
+    def sizeHint(self):
+        h = super().sizeHint()
+        h.setWidth(min(self.fontMetrics().horizontalAdvance(self.full) + 4, 600))
+        return h
+
+
+def type_label(name):
+    key = file_type(name)
+    ext = os.path.splitext(name or "")[1].lstrip(".").upper()
+    return t(TYPE_LABEL[key]) + (f" \u00b7 {ext}" if ext and key != "pdf" else "")
+
+
+def human_size(n):
+    if n is None:
+        return ""
+    for unit_name in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit_name == "GB":
+            return f"{n:.0f} {unit_name}" if unit_name == "B" else f"{n:.1f} {unit_name}".replace(".0 ", " ")
+        n /= 1024
+
+
+def folder_counts(parts):
+    count = {}
+    for p in parts:
+        f = folder_of(p)
+        count[""] = count.get("", 0) + 1
+        while f:
+            count[f] = count.get(f, 0) + 1
+            f = f.rpartition("/")[0]
+    return count
+
+
+def folder_of(p):
+    return (p.get("folder") or "").replace("\\", "/").strip("/")
+
+
+def in_folder(p, sel):
+    f = folder_of(p)
+    return not sel or f == sel or f.startswith(sel + "/")
+
+
 class DetailPage(Page):
     def __init__(self, window):
         super().__init__(window)
         self.iid = None
         self.filter = "all"
         self.show_hidden = False
+        self.folder_sel = ""
+        self.type_sel = None
 
     def sort_mode(self):
         v = core.get_setting(f"sort:{self.iid}", "order")
@@ -70,6 +168,8 @@ class DetailPage(Page):
     def open(self, iid):
         self.iid = iid
         self.filter = "all"
+        self.folder_sel = ""
+        self.type_sel = None
         self.refresh()
 
     def refresh(self):
@@ -90,7 +190,7 @@ class DetailPage(Page):
         head.addWidget(cov, 0, Qt.AlignTop)
         col = QVBoxLayout()
         col.setSpacing(6)
-        kind = t("YouTube playlist") if it["source"] == "youtube" else t("Course folder") if it["source"] == "folder" else t(KIND_NAMES.get(it["kind"], "Other"))
+        kind = t("Playlist") if it["source"] == "youtube" else t("Course folder") if it["source"] == "folder" else t(KIND_NAMES.get(it["kind"], "Other"))
         k = label(kind)
         k.setStyleSheet(f"color:{theme.ACCENT};font-weight:600;font-size:13px")
         col.addWidget(k)
@@ -205,7 +305,17 @@ class DetailPage(Page):
         v.addLayout(bar)
         v.addSpacing(6)
         flt = {"todo": lambda p: p["status"] < 2, "started": lambda p: p["status"] == 1, "done": lambda p: p["status"] >= 2}.get(self.filter, lambda p: True)
-        shown = [p for p in visible if flt(p)]
+        is_folder = it["source"] == "folder"
+        folders = []
+        if is_folder:
+            folders = sorted({folder_of(p) for p in visible} - {""}, key=core.natural_key)
+            if self.folder_sel and not any(f == self.folder_sel or f.startswith(self.folder_sel + "/") for f in folders):
+                self.folder_sel = ""
+            self.types_row(v, visible)
+        if is_folder and self.type_sel:
+            shown = [p for p in visible if flt(p) and file_type(p["ext_id"]) == self.type_sel]
+        else:
+            shown = [p for p in visible if flt(p) and (not is_folder or in_folder(p, self.folder_sel))]
         big = 10 ** 9
         keyf = {"az": lambda p: core.natural_key(p["title"] or ""),
                 "za": lambda p: core.natural_key(p["title"] or ""),
@@ -218,43 +328,284 @@ class DetailPage(Page):
             shown.reverse()
         self._shown = shown
         copy_btn.setEnabled(bool(shown))
-        if not shown:
-            v.addWidget(label(t("No files match this filter") if it["source"] == "folder" else t("No videos match this filter"), "sub"))
+        rows = v
+        if is_folder and folders:
+            split = QHBoxLayout()
+            split.setSpacing(16)
+            split.addWidget(self.folder_tree(visible, folders), 0, Qt.AlignTop)
+            rows = QVBoxLayout()
+            rows.setSpacing(2)
+            split.addLayout(rows, 1)
+            v.addLayout(split)
         nxt = (it.get("next_part") or {}).get("id")
-        for p in shown[:600]:
-            r = Clickable("row")
-            r.clicked.connect(lambda pid=p["id"]: self.open_part(pid))
-            h = QHBoxLayout(r)
-            h.setContentsMargins(10, 6, 10, 6)
-            h.setSpacing(12)
-            ck = button("", "check")
-            ck.setFixedSize(24, 24)
-            ck.setToolTip(t("Mark as not done") if p["status"] >= 2 else t("Mark as done"))
-            ck.setIcon(theme.icon("check", "white" if p["status"] >= 2 else "#c7c7cc", 14))
-            ck.setStyleSheet(f"QPushButton{{border-radius:12px;border:{'none' if p['status'] >= 2 else '1.5px solid #c7c7cc'};background:{theme.ACCENT if p['status'] >= 2 else 'transparent'}}}")
-            ck.clicked.connect(lambda _=False, pp=p: self.toggle(pp))
-            h.addWidget(ck)
-            idx = label(str(p["idx"]), "small")
-            idx.setFixedWidth(30)
-            h.addWidget(idx)
-            title = label(p["title"])
-            if p["id"] == nxt:
-                title.setStyleSheet(f"color:{theme.ACCENT};font-weight:600")
-            elif p["hidden"]:
-                title.setStyleSheet(f"color:{theme.MUTED}")
-            h.addWidget(title, 1)
-            extra = ""
-            if p["id"] == nxt:
-                extra = t("Up next")
-            elif p["status"] == 1:
-                extra = t("Started")
-            if p.get("duration"):
-                extra = (extra + " · " if extra else "") + core.mmss(p["duration"])
-            if extra:
-                h.addWidget(label(extra, "small"))
-            r.setContextMenuPolicy(Qt.CustomContextMenu)
-            r.customContextMenuRequested.connect(lambda _p, pp=p: self.part_menu(pp))
-            v.addWidget(r)
+        if is_folder:
+            browse = not self.type_sel and self.filter == "all"
+            counts = folder_counts(visible)
+            subs = []
+            if browse:
+                known = set(counts) - {""}
+                subs = sorted((f for f in known if f.rpartition("/")[0] == self.folder_sel and f != self.folder_sel),
+                              key=core.natural_key)
+                shown = [p for p in shown if folder_of(p) == self.folder_sel]
+                self._shown = shown
+            rows.addWidget(self.type_header(len(shown)) if self.type_sel else self.breadcrumb(len(subs), len(shown)))
+            rows.addWidget(self.details_header())
+            for f in subs:
+                rows.addWidget(self.folder_row(f, counts.get(f, 0)))
+            if not shown and not subs:
+                rows.addWidget(label(t("No files match this filter"), "sub"))
+            for p in shown[:600]:
+                rows.addWidget(self.file_row(it, p, nxt, show_path=not browse))
+        else:
+            if not shown:
+                rows.addWidget(label(t("No videos match this filter"), "sub"))
+            for p in shown[:600]:
+                rows.addWidget(self.video_row(p, nxt))
+        if rows is not v:
+            rows.addStretch(1)
+
+    def check_button(self, p):
+        ck = button("", "check")
+        ck.setFixedSize(24, 24)
+        ck.setToolTip(t("Mark as not done") if p["status"] >= 2 else t("Mark as done"))
+        ck.setIcon(theme.icon("check", "white" if p["status"] >= 2 else "#c7c7cc", 14))
+        ck.setStyleSheet(f"QPushButton{{border-radius:12px;border:{'none' if p['status'] >= 2 else '1.5px solid #c7c7cc'};background:{theme.ACCENT if p['status'] >= 2 else 'transparent'}}}")
+        ck.clicked.connect(lambda _=False, pp=p: self.toggle(pp))
+        return ck
+
+    def video_row(self, p, nxt):
+        r = Clickable("row")
+        r.clicked.connect(lambda pid=p["id"]: self.open_part(pid))
+        h = QHBoxLayout(r)
+        h.setContentsMargins(10, 6, 10, 6)
+        h.setSpacing(12)
+        h.addWidget(self.check_button(p))
+        idx = label(str(p["idx"]), "small")
+        idx.setFixedWidth(30)
+        h.addWidget(idx)
+        title = label(p["title"])
+        if p["id"] == nxt:
+            title.setStyleSheet(f"color:{theme.ACCENT};font-weight:600")
+        elif p["hidden"]:
+            title.setStyleSheet(f"color:{theme.MUTED}")
+        h.addWidget(title, 1)
+        extra = t("Up next") if p["id"] == nxt else t("Started") if p["status"] == 1 else ""
+        if p.get("duration"):
+            extra = (extra + " \u00b7 " if extra else "") + core.mmss(p["duration"])
+        if extra:
+            h.addWidget(label(extra, "small"))
+        r.setContextMenuPolicy(Qt.CustomContextMenu)
+        r.customContextMenuRequested.connect(lambda _p, pp=p: self.part_menu(pp))
+        return r
+
+    def cell(self, text, width, align=Qt.AlignLeft):
+        c = label(text, "small")
+        c.setFixedWidth(width)
+        c.setAlignment(align | Qt.AlignVCenter)
+        return c
+
+    def details_header(self):
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(10, 2, 10, 4)
+        h.setSpacing(12)
+        h.addSpacing(24 + 12 + 22)
+        name = label(t("Name"), "small")
+        name.setStyleSheet("font-weight:600")
+        h.addWidget(name, 1)
+        for text, width, align in ((t("Type"), COL_TYPE, Qt.AlignLeft), (t("Size"), COL_SIZE, Qt.AlignRight),
+                                   (t("Date modified"), COL_DATE, Qt.AlignLeft)):
+            c = self.cell(text, width, align)
+            c.setStyleSheet("font-weight:600")
+            h.addWidget(c)
+        w.setStyleSheet(f"border-bottom:1px solid {theme.C['line']}")
+        return w
+
+    def folder_row(self, path, n):
+        r = Clickable("row")
+        r.clicked.connect(lambda pp=path: self.set_folder(pp))
+        r.setToolTip(t("Open this folder"))
+        h = QHBoxLayout(r)
+        h.setContentsMargins(10, 6, 10, 6)
+        h.setSpacing(12)
+        h.addSpacing(24)
+        h.addWidget(pixlabel(file_icons.folder_pixmap(22)))
+        name = ElideLabel(path.rpartition("/")[2])
+        name.setStyleSheet("font-weight:600")
+        h.addWidget(name, 1)
+        h.addWidget(self.cell(t("Folder"), COL_TYPE))
+        h.addWidget(self.cell(tn(n, "{n} item", "{n} items"), COL_SIZE, Qt.AlignRight))
+        h.addWidget(self.cell("", COL_DATE))
+        return r
+
+    def file_row(self, it, p, nxt, show_path=False):
+        r = Clickable("row")
+        r.clicked.connect(lambda pid=p["id"]: self.open_part(pid))
+        h = QHBoxLayout(r)
+        h.setContentsMargins(10, 6, 10, 6)
+        h.setSpacing(12)
+        h.addWidget(self.check_button(p))
+        h.addWidget(pixlabel(file_icons.for_file(p["ext_id"], 22)))
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        name = os.path.basename(p["ext_id"] or "") or p["title"]
+        title = ElideLabel(name)
+        if p["id"] == nxt:
+            title.setStyleSheet(f"color:{theme.ACCENT};font-weight:600")
+        elif p["hidden"]:
+            title.setStyleSheet(f"color:{theme.MUTED}")
+        col.addWidget(title)
+        sub = []
+        if show_path and folder_of(p):
+            sub.append(t("In {folder}", folder=folder_of(p).replace("/", " \u203a ")))
+        if p["id"] == nxt:
+            sub.append(t("Up next"))
+        elif p["status"] == 1:
+            sub.append(t("Started"))
+        if sub:
+            col.addWidget(ElideLabel("  \u00b7  ".join(sub), "small"))
+        h.addLayout(col, 1)
+        h.addWidget(self.cell(type_label(p["ext_id"]), COL_TYPE))
+        try:
+            size = os.path.getsize(os.path.join(it["source_url"], p["ext_id"]))
+        except (OSError, TypeError):
+            size = None
+        h.addWidget(self.cell(human_size(size), COL_SIZE, Qt.AlignRight))
+        h.addWidget(self.cell(fmt_ts(p["mtime"], "dd.MM.yyyy HH:mm") if p.get("mtime") else "", COL_DATE))
+        r.setToolTip(p["ext_id"].replace("\\", " \u203a "))
+        r.setContextMenuPolicy(Qt.CustomContextMenu)
+        r.customContextMenuRequested.connect(lambda _p, pp=p: self.part_menu(pp))
+        return r
+
+    def types_row(self, v, parts):
+        counts = {}
+        for p in parts:
+            k = file_type(p["ext_id"])
+            counts[k] = counts.get(k, 0) + 1
+        if self.type_sel and self.type_sel not in counts:
+            self.type_sel = None
+        if not counts:
+            return
+        order = [k for k, _, _ in FILE_TYPES] + ["other"]
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.addWidget(label(t("File types"), "small"))
+        row.addSpacing(4)
+        for k in sorted(counts, key=order.index):
+            on = self.type_sel == k
+            b = button(f"{type_name(k)}  {counts[k]}", "plain", lambda kk=k: self.set_type(kk))
+            b.setIcon(file_icons.group_icon(k, 16))
+            b.setIconSize(QSize(16, 16))
+            b.setToolTip(t("Show all types") if on else t("List every file of this type in the course"))
+            b.setCursor(Qt.PointingHandCursor)
+            if on:
+                b.setStyleSheet(f"QPushButton{{background:{theme.ACCENT};color:white}}")
+            row.addWidget(b)
+        row.addStretch(1)
+        v.addLayout(row)
+        v.addSpacing(4)
+
+    def set_type(self, k):
+        self.type_sel = None if self.type_sel == k else k
+        self.refresh()
+
+    def type_header(self, n):
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(4, 0, 4, 6)
+        h.setSpacing(8)
+        h.addWidget(pixlabel(file_icons.for_group(self.type_sel, 18), 20))
+        title = ElideLabel(t("All {type} in this course", type=type_name(self.type_sel)))
+        title.setStyleSheet("font-weight:700")
+        h.addWidget(title, 1)
+        clear = button("\u2715  " + t("Clear filter"), "link", lambda: self.set_type(self.type_sel))
+        clear.setToolTip(t("Show all types"))
+        h.addWidget(clear)
+        h.addSpacing(12)
+        h.addWidget(label(tn(n, "{n} file", "{n} files"), "small"))
+        return w
+
+    def folder_tree(self, parts, folders):
+        tree = QTreeWidget()
+        tree.setObjectName("folders")
+        tree.setHeaderHidden(True)
+        tree.setIndentation(14)
+        tree.setFixedWidth(250)
+        tree.setFocusPolicy(Qt.NoFocus)
+        tree.setRootIsDecorated(False)
+        tree.setIconSize(QSize(16, 16))
+        # The Windows 11 style paints its own blue selection pill and a separate branch highlight; the plain Fusion
+        # style leaves the look to the theme's stylesheet
+        from PySide6.QtWidgets import QStyleFactory
+        fusion = QStyleFactory.create("Fusion")
+        fusion.setParent(tree)
+        tree.setStyle(fusion)
+        pal = tree.palette()
+        for group in (pal.ColorGroup.Active, pal.ColorGroup.Inactive):
+            pal.setColor(group, pal.ColorRole.Highlight, Qt.transparent)
+        tree.setPalette(pal)
+        count = folder_counts(parts)
+        root = QTreeWidgetItem([f"{t('All files')}  ({count.get('', 0)})"])
+        root.setData(0, Qt.UserRole, "")
+        root.setIcon(0, file_icons.folder_icon(16))
+        tree.addTopLevelItem(root)
+        nodes = {"": root}
+        for f in folders:
+            path = ""
+            for name in f.split("/"):
+                parent, path = path, (path + "/" + name if path else name)
+                if path not in nodes:
+                    node = QTreeWidgetItem([f"{name}  ({count.get(path, 0)})"])
+                    node.setData(0, Qt.UserRole, path)
+                    node.setToolTip(0, path.replace("/", " \u203a "))
+                    node.setIcon(0, file_icons.folder_icon(16))
+                    nodes[parent].addChild(node)
+                    nodes[path] = node
+        tree.expandAll()
+        if self.type_sel:
+            tree.setCurrentItem(None)
+            tree.clearSelection()
+        else:
+            tree.setCurrentItem(nodes.get(self.folder_sel, root))
+        tree.itemClicked.connect(lambda item, _c: self.set_folder(item.data(0, Qt.UserRole)))
+        row_h = tree.sizeHintForRow(0) if tree.topLevelItemCount() else 30
+        need = row_h * len(nodes) + 16
+        tree.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if need > 520 else Qt.ScrollBarAlwaysOff)
+        tree.setFixedHeight(min(520, max(80, need)))
+        return tree
+
+    def set_folder(self, path):
+        path = path or ""
+        if self.type_sel:
+            self.type_sel = None
+            self.folder_sel = path
+            self.refresh()
+            return
+        if path != self.folder_sel:
+            self.folder_sel = path
+            self.refresh()
+
+    def breadcrumb(self, n_folders, n):
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(4, 0, 4, 6)
+        h.setSpacing(4)
+        crumbs = [("", t("Main folder"))]
+        if self.folder_sel:
+            names = self.folder_sel.split("/")
+            crumbs += [("/".join(names[:i + 1]), x) for i, x in enumerate(names)]
+        h.addWidget(pixlabel(file_icons.folder_pixmap(18), 20))
+        for i, (path, name) in enumerate(crumbs):
+            if i:
+                h.addWidget(label("\u203a", "small"))
+            last = i == len(crumbs) - 1
+            b = button(name, "link", lambda pp=path: self.set_folder(pp))
+            b.setStyleSheet(f"QPushButton{{font-weight:{'700' if last else '500'};color:{theme.TEXT if last else theme.MUTED}}}")
+            h.addWidget(b)
+        h.addStretch(1)
+        bits = ([tn(n_folders, "{n} folder", "{n} folders")] if n_folders else []) + [tn(n, "{n} file", "{n} files")]
+        h.addWidget(label(" \u00b7 ".join(bits), "small"))
+        return w
 
     def notes_section(self, v, it):
         notes = core.notes_list(it["id"])
@@ -362,11 +713,41 @@ class NotesPage(QWidget):
         lv.setContentsMargins(24, 26, 12, 16)
         self.title_label = label(t("Notes"), "h1")
         lv.addWidget(self.title_label)
+        self.selecting = False
+        self.selected = set()
+        bar = QHBoxLayout()
         self.new_btn = button(t("New note"), "primary", lambda: self.new())
-        lv.addWidget(self.new_btn, 0, Qt.AlignLeft)
+        self.select_btn = button(t("Select"), "plain", lambda: self.set_selecting(True))
+        self.all_btn = button(t("Select all"), "plain", self.select_all)
+        self.cancel_btn = button(t("Cancel"), "plain", lambda: self.set_selecting(False))
+        for b in (self.new_btn, self.select_btn, self.all_btn, self.cancel_btn):
+            bar.addWidget(b)
+        bar.addStretch(1)
+        lv.addLayout(bar)
+        self.del_sel_btn = button("", "primary", self.delete)
+        # deleting is always red, whatever the accent colour (same as the library's delete button)
+        self.del_sel_btn.setStyleSheet("QPushButton{background:#d70015;color:white}QPushButton:disabled{background:#e5a0a7}")
+        lv.addWidget(self.del_sel_btn)
+        srow = QHBoxLayout()
+        self.sort_label = label(t("Sort"), "small")
+        srow.addWidget(self.sort_label)
+        self.sort_box = QComboBox()
+        self.sort_box.currentIndexChanged.connect(self.sort_changed)
+        srow.addWidget(self.sort_box, 1)
+        lv.addLayout(srow)
         self.list = QListWidget()
         self.list.setStyleSheet("QListWidget{border:none;background:transparent;font-size:13px}QListWidget::item{padding:8px;border-radius:8px}")
         self.list.currentItemChanged.connect(self.pick)
+        self.list.itemClicked.connect(self.item_clicked)
+        self.list.itemChanged.connect(self.check_changed)
+        # Ctrl+click picks several notes, Shift+click a range; Delete or the right-click menu removes them
+        self.list.setSelectionMode(QListWidget.ExtendedSelection)
+        self.list.itemSelectionChanged.connect(self.selection_changed)
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self.list_menu)
+        from PySide6.QtGui import QKeySequence, QShortcut
+        sc = QShortcut(QKeySequence.Delete, self.list, activated=self.delete)
+        sc.setContext(Qt.WidgetShortcut)
         lv.addWidget(self.list, 1)
         split.addWidget(left)
         right = QWidget()
@@ -376,9 +757,30 @@ class NotesPage(QWidget):
         self.course = QComboBox()
         self.course.currentIndexChanged.connect(self.changed)
         top.addWidget(self.course, 1)
-        self.del_btn = button(t("Delete note"), "plain", self.delete)
-        top.addWidget(self.del_btn)
+        self.del_btn = button(t("Delete note"), "plain", self.delete)   # kept for selection_changed; not shown
+        self.del_btn.hide()
         rv.addLayout(top)
+        tools = QHBoxLayout()
+        tools.setSpacing(4)
+        self.tool_btns = {}
+        for key, slot in (("undo", lambda: self.text.undo()), ("redo", lambda: self.text.redo()),
+                          ("cut", lambda: self.text.cut()), ("copy", lambda: self.text.copy()),
+                          ("paste", lambda: self.text.paste()),
+                          ("copy_note", self.copy_note), ("duplicate", self.duplicate)):
+            b = button("", "plain", slot)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setStyleSheet("QPushButton{padding:4px 9px;font-size:12px}")
+            self.tool_btns[key] = b
+            tools.addWidget(b)
+            if key == "redo" or key == "paste":
+                sep = QWidget()
+                sep.setFixedSize(1, 18)
+                sep.setStyleSheet(f"background:{theme.C['line']}")
+                tools.addSpacing(4)
+                tools.addWidget(sep)
+                tools.addSpacing(4)
+        tools.addStretch(1)
+        rv.addLayout(tools)
         self.title = QLineEdit()
         self.title.setStyleSheet("QLineEdit{border:none;font-size:22px;font-weight:700;background:transparent}")
         self.title.textChanged.connect(self.changed)
@@ -386,6 +788,11 @@ class NotesPage(QWidget):
         self.text = QPlainTextEdit()
         self.text.setStyleSheet("QPlainTextEdit{border:none;font-size:14px;background:transparent}")
         self.text.textChanged.connect(self.changed)
+        self.text.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.text.customContextMenuRequested.connect(self.text_menu)
+        self.text.undoAvailable.connect(lambda on: self.tool_btns["undo"].setEnabled(on))
+        self.text.redoAvailable.connect(lambda on: self.tool_btns["redo"].setEnabled(on))
+        self.text.copyAvailable.connect(lambda on: (self.tool_btns["cut"].setEnabled(on), self.tool_btns["copy"].setEnabled(on)))
         rv.addWidget(self.text, 1)
         self.saved = label("", "small")
         rv.addWidget(self.saved)
@@ -397,6 +804,17 @@ class NotesPage(QWidget):
         self.title_label.setText(t("Notes"))
         self.new_btn.setText(t("New note"))
         self.del_btn.setText(t("Delete note"))
+        names = {"undo": "↶", "redo": "↷", "cut": t("Cut"), "copy": t("Copy"), "paste": t("Paste"),
+                 "copy_note": t("Copy note"), "duplicate": t("Duplicate")}
+        tips = {"undo": t("Undo") + "  Ctrl+Z", "redo": t("Redo") + "  Ctrl+Y", "cut": "Ctrl+X", "copy": "Ctrl+C",
+                "paste": "Ctrl+V", "copy_note": t("Copies the title and the whole text"),
+                "duplicate": t("Makes a copy of this note")}
+        for k, b in self.tool_btns.items():
+            b.setText(names[k])
+            b.setToolTip(tips[k])
+            b.setMinimumWidth(b.sizeHint().width())
+        for k in ("undo", "redo", "cut", "copy"):
+            self.tool_btns[k].setEnabled(False)
         self.title.setPlaceholderText(t("Title"))
         self.text.setPlaceholderText(t("Start writing…"))
         self.loading = True
@@ -404,16 +822,36 @@ class NotesPage(QWidget):
         self.course.addItem(t("General note"), None)
         for it in self.window.items:
             self.course.addItem(it["title"], it["id"])
+        self.sort_box.blockSignals(True)
+        self.sort_box.clear()
+        for key, name in self.SORTS:
+            self.sort_box.addItem(t(name), key)
+        self.sort_box.setCurrentIndex(max(0, self.sort_box.findData(core.get_setting("notes_sort", "updated"))))
+        self.sort_box.blockSignals(False)
+        self.sort_label.setText(t("Sort"))
+        self.select_btn.setText(t("Select"))
+        self.all_btn.setText(t("Select all"))
+        self.cancel_btn.setText(t("Cancel"))
+        self.list.blockSignals(True)
         self.list.clear()
-        notes = core.notes_list()
+        notes = self.sorted_notes(core.notes_list())
         target = select if select is not None else self.current
         for n in notes:
             first = (n["title"] or (n["body"] or "").strip().split("\n")[0] or t("New note"))[:60]
             li = QListWidgetItem(f"{first}\n{(n['item'] or t('General note'))} · {fmt_ts(n['updated'])}")
             li.setData(Qt.UserRole, n)
+            if self.selecting:
+                li.setFlags(li.flags() | Qt.ItemIsUserCheckable)
+                li.setCheckState(Qt.Checked if n["id"] in self.selected else Qt.Unchecked)
             self.list.addItem(li)
             if n["id"] == target:
                 self.list.setCurrentItem(li)
+        if self.list.currentItem() is None and self.list.count():
+            # open the most recent note instead of an empty editor that says there are no notes
+            self.list.setCurrentRow(0)
+        self.list.blockSignals(False)
+        self.selected &= {n["id"] for n in notes}
+        self.update_mode()
         self.loading = False
         if self.list.currentItem() is None:
             self.show_note(None)
@@ -451,6 +889,8 @@ class NotesPage(QWidget):
         self.loading = True
         self.current = n["id"] if n else None
         enabled = n is not None
+        for b in (self.tool_btns["paste"], self.tool_btns["copy_note"], self.tool_btns["duplicate"]):
+            b.setEnabled(n is not None)
         for w in (self.title, self.text, self.course, self.del_btn):
             w.setEnabled(enabled)
         self.title.setText(n["title"] if n else "")
@@ -482,11 +922,162 @@ class NotesPage(QWidget):
         self.refresh(select=n["id"])
         self.title.setFocus()
 
-    def delete(self):
-        if self.current and ask(self, t("Delete this note?")):
-            core.delete_note(self.current)
-            self.current = None
+    SORTS = [("updated", "Last edited"), ("updated_old", "Oldest edited"), ("created", "Newest created"),
+             ("created_old", "Oldest created"), ("az", "Title A \u2192 Z")]
+
+    def sorted_notes(self, notes):
+        key = core.get_setting("notes_sort", "updated")
+        title = lambda n: (n["title"] or (n["body"] or "").strip().split("\n")[0] or "").lower()
+        order = {"updated": (lambda n: -(n["updated"] or 0)), "updated_old": (lambda n: n["updated"] or 0),
+                 "created": (lambda n: -(n["created"] or 0)), "created_old": (lambda n: n["created"] or 0),
+                 "az": title}.get(key, lambda n: -(n["updated"] or 0))
+        return sorted(notes, key=order)
+
+    def sort_changed(self, _i):
+        core.set_setting("notes_sort", self.sort_box.currentData() or "updated")
+        self.refresh()
+
+    def set_selecting(self, on):
+        self.save()
+        self.selecting = on
+        self.selected = set()
+        self.refresh()
+
+    def update_mode(self):
+        on = self.selecting
+        self.new_btn.setVisible(not on)
+        self.select_btn.setVisible(not on and self.list.count() > 0)
+        self.all_btn.setVisible(on)
+        self.cancel_btn.setVisible(on)
+        self.del_sel_btn.setVisible(on)
+        n = len(self.selected)
+        self.del_sel_btn.setText(t("Delete selected ({n})", n=n))
+        self.del_sel_btn.setEnabled(n > 0)
+        self.all_btn.setText(t("Clear selection") if on and n and n == self.list.count() else t("Select all"))
+
+    def item_clicked(self, li):
+        # a click right on the checkbox has already toggled it (check_changed ran first); a click anywhere else
+        # on the row toggles it here
+        if getattr(self, "_just_toggled", None) is li:
+            self._just_toggled = None
+            return
+        if self.selecting and li is not None:
+            li.setCheckState(Qt.Unchecked if li.checkState() == Qt.Checked else Qt.Checked)
+            self._just_toggled = None
+
+    def check_changed(self, li):
+        if not self.selecting or self.loading:
+            return
+        nid = (li.data(Qt.UserRole) or {}).get("id")
+        if nid is None:
+            return
+        self._just_toggled = li
+        if li.checkState() == Qt.Checked:
+            self.selected.add(nid)
+        else:
+            self.selected.discard(nid)
+        self.update_mode()
+
+    def select_all(self):
+        if not self.selecting:
+            self.save()
+            self.selecting = True
+            self.selected = {self.list.item(i).data(Qt.UserRole)["id"] for i in range(self.list.count())}
             self.refresh()
+            return
+        everyone = n = self.list.count()
+        check = not (self.selected and len(self.selected) == everyone)
+        self.list.blockSignals(True)
+        for i in range(n):
+            self.list.item(i).setCheckState(Qt.Checked if check else Qt.Unchecked)
+        self.list.blockSignals(False)
+        self.selected = {self.list.item(i).data(Qt.UserRole)["id"] for i in range(n)} if check else set()
+        self.update_mode()
+
+    def selected_ids(self):
+        if self.selecting:
+            return list(self.selected)
+        ids = [li.data(Qt.UserRole)["id"] for li in self.list.selectedItems() if li.data(Qt.UserRole)]
+        return ids or ([self.current] if self.current else [])
+
+    def selection_changed(self):
+        n = len(self.list.selectedItems())
+        self.del_btn.setText(t("Delete {n} notes", n=n) if n > 1 else t("Delete note"))
+        self.del_btn.setEnabled(n > 0 or bool(self.current))
+
+    def list_menu(self, pos):
+        li = self.list.itemAt(pos)
+        if li is not None and not li.isSelected():
+            self.list.setCurrentItem(li)
+        ids = self.selected_ids()
+        if not ids:
+            return
+        m = QMenu(self)
+        if len(ids) == 1:
+            m.addAction(t("Copy note"), self.copy_note)
+            m.addAction(t("Duplicate"), self.duplicate)
+            m.addSeparator()
+        m.addAction(t("Delete {n} notes", n=len(ids)) if len(ids) > 1 else t("Delete note"), self.delete)
+        m.addAction(t("Select all"), self.select_all)
+        from PySide6.QtGui import QCursor
+        m.exec(QCursor.pos())
+
+    def text_menu(self, pos):
+        from PySide6.QtGui import QCursor
+        e = self.text
+        has_sel = e.textCursor().hasSelection()
+        m = QMenu(self)
+        a = m.addAction(t("Undo"), e.undo)
+        a.setEnabled(e.document().isUndoAvailable())
+        a = m.addAction(t("Redo"), e.redo)
+        a.setEnabled(e.document().isRedoAvailable())
+        m.addSeparator()
+        m.addAction(t("Cut"), e.cut).setEnabled(has_sel)
+        m.addAction(t("Copy"), e.copy).setEnabled(has_sel)
+        m.addAction(t("Paste"), e.paste).setEnabled(e.canPaste())
+        m.addSeparator()
+        m.addAction(t("Select all"), e.selectAll)
+        m.addAction(t("Copy note"), self.copy_note)
+        m.exec(QCursor.pos())
+
+    def note_text(self):
+        title = self.title.text().strip()
+        body = self.text.toPlainText()
+        return (title + "\n\n" + body).strip() if title else body
+
+    def copy_note(self):
+        from PySide6.QtWidgets import QApplication
+        self.save()
+        if not self.current:
+            return
+        QApplication.clipboard().setText(self.note_text())
+        self.window.toast(t("Note copied"))
+
+    def duplicate(self):
+        self.save()
+        if not self.current:
+            return
+        n = core.q1("SELECT * FROM notes WHERE id=?", (self.current,))
+        if not n:
+            return
+        copy = core.note_save({"item_id": n["item_id"], "title": (n["title"] or t("New note")) + " " + t("(copy)"), "body": n["body"]})
+        self.refresh(select=copy["id"])
+        self.window.toast(t("Note duplicated"))
+
+    def delete(self):
+        ids = self.selected_ids()
+        if not ids:
+            return
+        question = t("Delete these {n} notes?", n=len(ids)) if len(ids) > 1 else t("Delete this note?")
+        if ask(self, question):
+            self.timer.stop()
+            for nid in ids:
+                core.delete_note(nid)
+            self.current = None
+            self.selecting = False
+            self.selected = set()
+            self.refresh()
+            self.selection_changed()
 
 
 class SearchPage(Page):
@@ -558,6 +1149,119 @@ class SearchPage(Page):
                 h.addWidget(label(f"{duration(a['dur'])} · {fmt_ts(a['end'])}", "small"))
                 v.addWidget(row)
         v.addStretch(1)
+
+
+class WeekChart(QWidget):
+    """Stacked bars for the last 7 days: time on courses (accent) and other tracked time."""
+    H = 190
+
+    def __init__(self, data, on_pick=None):
+        super().__init__()
+        self.data, self.on_pick = data, on_pick
+        self.setFixedHeight(self.H)
+        self.setMouseTracking(True)
+        self.hover = None
+        if on_pick:
+            self.setCursor(Qt.PointingHandCursor)
+
+    def bars(self):
+        n = len(self.data)
+        left, right, top, bottom = 44, 8, 14, 34
+        w = max(1, self.width() - left - right)
+        slot = w / n
+        return left, top, bottom, slot
+
+    def index_at(self, x):
+        left, _t, _b, slot = self.bars()
+        i = int((x - left) // slot)
+        return i if 0 <= i < len(self.data) else None
+
+    def mouseMoveEvent(self, e):
+        i = self.index_at(e.position().x())
+        if i != self.hover:
+            self.hover = i
+            if i is not None:
+                d, tot, crs = self.data[i]
+                self.setToolTip(f"{fmt_day(d)}\n{t('Total')}: {duration(tot)}\n{t('Spent on courses')}: {duration(crs)}")
+            self.update()
+
+    def leaveEvent(self, _):
+        self.hover = None
+        self.update()
+
+    def mousePressEvent(self, e):
+        i = self.index_at(e.position().x())
+        if i is not None and self.on_pick:
+            self.on_pick(self.data[i][0])
+
+    def paintEvent(self, _):
+        from PySide6.QtGui import QColor, QPainter, QPen
+        from PySide6.QtCore import QRectF
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        left, top, bottom, slot = self.bars()
+        hgt = self.height() - top - bottom
+        peak = max([x[1] for x in self.data] + [3600])
+        step = 3600 if peak <= 6 * 3600 else 7200
+        peak = -(-peak // step) * step
+        muted = QColor(theme.MUTED)
+        grid = QColor(theme.C["line"]) if not theme.STATE["glass"] else QColor(128, 128, 128, 60)
+        f = p.font()
+        f.setPixelSize(11)
+        p.setFont(f)
+        y_lines = int(peak // step)
+        for k in range(y_lines + 1):
+            y = top + hgt - hgt * k * step / peak
+            p.setPen(QPen(grid, 1))
+            p.drawLine(int(left), int(y), self.width() - 8, int(y))
+            p.setPen(muted)
+            p.drawText(QRectF(0, y - 8, left - 8, 16), Qt.AlignRight | Qt.AlignVCenter, f"{k * step // 3600}{t('h')}")
+        other = QColor(theme.MUTED)
+        other.setAlpha(110)
+        accent = QColor(theme.ACCENT)
+        today = date.today()
+        for i, (d, tot, crs) in enumerate(self.data):
+            bw = min(34.0, slot * .56)
+            x = left + i * slot + (slot - bw) / 2
+            h_tot = hgt * tot / peak
+            h_crs = hgt * crs / peak
+            base = top + hgt
+            if self.hover == i:
+                hl = QColor(theme.C["fill2"]) if not theme.STATE["glass"] else QColor(128, 128, 128, 50)
+                p.fillRect(QRectF(left + i * slot + 2, top - 6, slot - 4, hgt + 8), hl)
+            p.setPen(Qt.NoPen)
+            if tot > 0:
+                p.setBrush(other)
+                p.drawRoundedRect(QRectF(x, base - h_tot, bw, max(2.0, h_tot)), 5, 5)
+            if crs > 0:
+                p.setBrush(accent)
+                p.drawRoundedRect(QRectF(x, base - h_crs, bw, max(2.0, h_crs)), 5, 5)
+            p.setPen(QColor(theme.TEXT) if d == today else muted)
+            f.setBold(d == today)
+            p.setFont(f)
+            name = QLocale(locale_name()).dayName(d.isoweekday(), QLocale.ShortFormat)
+            p.drawText(QRectF(left + i * slot, base + 6, slot, 14), Qt.AlignCenter, name)
+            if tot >= 60:
+                f.setBold(False)
+                p.setFont(f)
+                p.setPen(muted)
+                p.drawText(QRectF(left + i * slot, base + 19, slot, 14), Qt.AlignCenter, duration(tot).replace(" min", "m"))
+        p.end()
+
+
+def legend(items):
+    w = QWidget()
+    h = QHBoxLayout(w)
+    h.setContentsMargins(0, 0, 0, 0)
+    h.setSpacing(14)
+    for color, text in items:
+        dot = QLabel()
+        dot.setFixedSize(10, 10)
+        dot.setStyleSheet(f"background:{color};border-radius:5px")
+        h.addWidget(dot)
+        h.addWidget(label(text, "small"))
+    h.addStretch(1)
+    return w
 
 
 class AppBars(QWidget):
@@ -652,6 +1356,8 @@ class HistoryPage(Page):
     def __init__(self, window):
         super().__init__(window)
         self.day = date.today()
+        self.selecting = False
+        self.selected = set()
 
     def refresh(self):
         v = self.reset()
@@ -672,6 +1378,14 @@ class HistoryPage(Page):
         total = sum(r["end"] - r["start"] for r in rows)
         course = sum(r["end"] - r["start"] for r in rows if r["item_id"])
         v.addWidget(label(f"{t('Total')}: {duration(total)} · {t('Spent on courses')}: {duration(course)}", "small"))
+        week = core.week_usage(7)
+        v.addWidget(section(t("Last 7 days"), t("Total {d}", d=duration(sum(x[1] for x in week)))))
+        c = Card()
+        ch = QVBoxLayout(c)
+        ch.setContentsMargins(16, 14, 16, 10)
+        ch.addWidget(WeekChart(week, self.pick_day))
+        ch.addWidget(legend([(theme.ACCENT, t("On courses")), ("rgba(128,128,128,.45)", t("Other apps"))]))
+        v.addWidget(c)
         if data["apps"]:
             v.addWidget(section(t("Most used apps"), t("Most to least, {d}", d=fmt_day(self.day))))
             c = Card()
@@ -679,8 +1393,25 @@ class HistoryPage(Page):
             ch.setContentsMargins(16, 14, 16, 14)
             ch.addWidget(AppBars(data["apps"], self.app_menu))
             v.addWidget(c)
-            v.addWidget(label(t("Click a bar to hide that app or delete its records."), "small"))
-        v.addWidget(section(t("Records")))
+        ids = [r["id"] for r in rows]
+        self.selected &= set(ids)
+        s = section(t("Records"))
+        bar = s.layout()
+        if self.selecting:
+            bar.addWidget(button(t("Clear selection") if ids and len(self.selected) == len(ids) else t("Select all"), "plain",
+                                 lambda: self.select_all(ids)))
+            db = button(t("Delete selected ({n})", n=len(self.selected)), "primary", self.delete_selected)
+            db.setEnabled(bool(self.selected))
+            db.setStyleSheet("QPushButton{background:#d70015;color:white}QPushButton:disabled{background:#e5a0a7}")
+            bar.addWidget(db)
+            bar.addWidget(button(t("Cancel"), "plain", lambda: self.set_selecting(False)))
+        else:
+            if rows:
+                bar.addWidget(button(t("Select"), "plain", lambda: self.set_selecting(True)))
+            clear = button(t("Clear history"), "plain", self.clear_all)
+            clear.setStyleSheet("QPushButton{color:#d70015}")
+            bar.addWidget(clear)
+        v.addWidget(s)
         if not rows:
             v.addWidget(label(t("No records for this day."), "sub"))
         names = {i["id"]: i["title"] for i in self.window.items}
@@ -688,6 +1419,12 @@ class HistoryPage(Page):
             row = Clickable("row")
             h = QHBoxLayout(row)
             h.setContentsMargins(10, 6, 10, 6)
+            if self.selecting:
+                ck = QCheckBox()
+                ck.setChecked(r["id"] in self.selected)
+                ck.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+                h.addWidget(ck)
+                row.clicked.connect(lambda aid=r["id"]: self.toggle(aid))
             tm = label(f"{datetime.fromtimestamp(r['start']):%H:%M}–{datetime.fromtimestamp(r['end']):%H:%M}", "small")
             tm.setFixedWidth(90)
             h.addWidget(tm)
@@ -697,6 +1434,12 @@ class HistoryPage(Page):
                 c.setStyleSheet(f"color:{theme.ACCENT}")
                 h.addWidget(c)
             h.addWidget(label(f"{r['process'].replace('.exe', '')} · {duration(r['end'] - r['start'])}", "small"))
+            if not self.selecting:
+                x = button("\u2715", "link", lambda _=False, aid=r["id"]: self.delete_one(aid))
+                x.setToolTip(t("Delete record"))
+                x.setFixedWidth(24)
+                x.setStyleSheet(f"QPushButton{{color:{theme.MUTED}}}QPushButton:hover{{color:#d70015}}")
+                h.addWidget(x)
             row.setContextMenuPolicy(Qt.CustomContextMenu)
             row.customContextMenuRequested.connect(lambda _p, aid=r["id"], pr=r["process"]: self.menu(aid, pr))
             v.addWidget(row)
@@ -705,6 +1448,43 @@ class HistoryPage(Page):
     def move(self, step):
         self.day = date.today() if step == 0 else min(date.today(), self.day + timedelta(days=step))
         self.refresh()
+
+    def pick_day(self, d):
+        self.day = d
+        self.refresh()
+
+    def set_selecting(self, on):
+        self.selecting = on
+        self.selected = set()
+        self.refresh()
+
+    def toggle(self, aid):
+        self.selected ^= {aid}
+        self.refresh()
+
+    def select_all(self, ids):
+        self.selected = set() if self.selected >= set(ids) else set(ids)
+        self.refresh()
+
+    def delete_one(self, aid):
+        core.delete_activity(aid)
+        QTimer.singleShot(0, self.refresh)
+
+    def delete_selected(self):
+        if not self.selected:
+            return
+        if ask(self, t("Delete these {n} records?", n=len(self.selected))):
+            for aid in list(self.selected):
+                core.delete_activity(aid)
+            self.selecting, self.selected = False, set()
+            self.refresh()
+
+    def clear_all(self):
+        if ask(self, t("Delete all history records? This cannot be undone.")):
+            core.run("DELETE FROM activity")
+            self.selecting, self.selected = False, set()
+            self.refresh()
+            self.window.toast(t("History cleared"))
 
     def menu(self, aid, proc=None):
         m = QMenu(self)
@@ -767,6 +1547,69 @@ class UrgencyLegend(QWidget):
             p.drawText(QRectF(rx, 13, w, 16), align | Qt.AlignVCenter, text)
 
 
+def reminder_row(r, on_change):
+    import time as _time
+    row = QWidget()
+    row.setObjectName("row")
+    row.setAttribute(Qt.WA_StyledBackground, True)
+    h = QHBoxLayout(row)
+    h.setContentsMargins(10, 8, 10, 8)
+    h.setSpacing(12)
+    h.addWidget(pixlabel(theme.icon("bell", theme.MUTED if r["done"] else theme.ACCENT, 18).pixmap(18, 18), 22))
+    when = label(fmt_ts(r["at"], "dd.MM.yyyy  HH:mm"), "small")
+    when.setFixedWidth(130)
+    note = ElideLabel(r["note"].replace("\n", "  "))
+    if r["done"]:
+        note.setStyleSheet(f"color:{theme.MUTED};text-decoration:line-through")
+        when.setStyleSheet(f"color:{theme.MUTED}")
+    else:
+        when.setStyleSheet(f"color:{theme.ACCENT};font-weight:600")
+    h.addWidget(when)
+    h.addWidget(note, 1)
+    if not r["done"]:
+        left = r["at"] - _time.time()
+        h.addWidget(label(t("in {d}", d=duration(max(60, left))) if left < 86400 * 2 else fmt_day(datetime.fromtimestamp(r["at"]).date()), "small"))
+    d = button(t("Delete"), "link", lambda rid=r["id"]: (core.reminder_delete(rid), on_change()))
+    d.setStyleSheet("QPushButton{color:#d70015}")
+    h.addWidget(d)
+    return row
+
+
+class RemindersPage(Page):
+    def refresh(self):
+        v = self.reset()
+        v.addWidget(label(t("Reminders"), "h1"))
+        top = QHBoxLayout()
+        top.addWidget(button(t("New reminder"), "primary", self.new))
+        top.addStretch(1)
+        v.addSpacing(6)
+        v.addLayout(top)
+        upcoming, past = core.reminders_list(30)
+        v.addWidget(section(t("Upcoming"), tn(len(upcoming), "{n} reminder", "{n} reminders")))
+        if not upcoming:
+            v.addWidget(label(t("No upcoming reminders."), "sub"))
+        for r in upcoming:
+            v.addWidget(reminder_row(r, self.refresh))
+        if past:
+            s = section(t("Past"))
+            clear = button(t("Clear past"), "plain", self.clear_past)
+            s.layout().addWidget(clear)
+            v.addWidget(s)
+            for r in past:
+                v.addWidget(reminder_row(r, self.refresh))
+        v.addStretch(1)
+
+    def new(self):
+        from remindme.ui.dialogs import ReminderDialog
+        if ReminderDialog(self).exec():
+            self.refresh()
+
+    def clear_past(self):
+        if ask(self, t("Delete all past reminders?")):
+            core.run("DELETE FROM reminders WHERE done=1")
+            self.refresh()
+
+
 class CalendarPage(Page):
     def __init__(self, window):
         super().__init__(window)
@@ -791,9 +1634,11 @@ class CalendarPage(Page):
         top.addWidget(button(t("Import PDF"), "primary", self.pdf))
         top.addWidget(button(t("Paste text"), "plain", self.paste))
         top.addWidget(button(t("New event"), "plain", self.new))
+        top.addWidget(button(t("New reminder"), "plain", self.new_reminder))
         top.addStretch(1)
         v.addSpacing(6)
         v.addLayout(top)
+        self.reminders_section(v)
         evs, sources = self.all_events()
         today = date.today().isoformat()
 
@@ -969,6 +1814,22 @@ class CalendarPage(Page):
     def new(self):
         if EventDialog(self).exec():
             self.refresh()
+
+    def new_reminder(self):
+        from remindme.ui.dialogs import ReminderDialog
+        if ReminderDialog(self).exec():
+            self.refresh()
+
+    def reminders_section(self, v):
+        upcoming, past = core.reminders_list(3)
+        s = section(t("Reminders"))
+        s.layout().addWidget(button(t("New reminder"), "plain", self.new_reminder))
+        v.addWidget(s)
+        if not upcoming and not past:
+            v.addWidget(label(t("No reminders. Add one with a date, a time and a note."), "sub"))
+            return
+        for r in upcoming + past:
+            v.addWidget(reminder_row(r, self.refresh))
 
     def edit(self, e):
         if e.get("course"):
